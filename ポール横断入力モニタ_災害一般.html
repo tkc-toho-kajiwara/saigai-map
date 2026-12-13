@@ -2236,7 +2236,7 @@ function sectionGeom(p){
     seg(a, y, b, y, "水面");
     seg(mx - 1.6*k, y + 2.6*k, mx + 1.6*k, y + 2.6*k, "水面"); seg(mx - 1.6*k, y + 2.6*k, mx, y, "水面"); seg(mx + 1.6*k, y + 2.6*k, mx, y, "水面");
     [[0.8, 1.8], [1.6, 1.2], [2.4, 0.6]].forEach(([dy, hw]) => seg(mx - hw*k, y - dy*k, mx + hw*k, y - dy*k, "水面"));
-    tx(mx + 2.4*k, y + 1*k, `WL ${base != null ? f2(base + w.wl) : sgn(w.wl)}`, {h:2*k, layer:"水面"});
+    tx(mx, y + 3.4*k, `WL ${base != null ? f2(base + w.wl) : sgn(w.wl)}`, {h:2*k, hj:1, layer:"水面"});    // ▽の真上
   });
   // 測点：〇記号・中心線（上下1cm）・名前
   E.circles.push({cx:0, cy:0, r:1.2*k, layer:"測点記号"});
@@ -2252,8 +2252,8 @@ function sectionGeom(p){
   const dl = Yv(dlAbs - absBase);
   const xs = V.map(v => v.x), xmin = Math.min(...xs, -1), xmax = Math.max(...xs, 1);
   seg(xmin, dl, xmax, dl, "DL・寸法");
-  tx(xmin, dl + 0.8*k, `DL=${base != null ? f2(dlAbs) : sgn(dlAbs) + "（測点=0）"}`, {h:2.5*k, layer:"DL・寸法"});
-  V.forEach(v => tx(v.x + 1*k, dl - 1*k, f2(Math.abs(v.x)), {h:2*k, rot:90, hj:2, layer:"DL・寸法"}));
+  tx(xmin + 2*k, dl + 1*k, `DL=${base != null ? f2(dlAbs) : sgn(dlAbs) + "（測点=0）"}`, {h:2.5*k, layer:"DL・寸法"});
+  V.forEach(v => tx(v.x + 1*k, dl - 1.5*k, f2(Math.abs(v.x)), {h:2*k, rot:90, hj:2, layer:"DL・寸法"}));
   E.bbox = geomBox(E);
   E.id = p.id;
   return E;
@@ -2270,8 +2270,9 @@ function hatchLines(P, sp){
   }
   return out;
 }
+function textW(t){ return [...t.t].reduce((a, ch) => { const u = ch.codePointAt(0); return a + (u < 0x80 || (u >= 0xFF61 && u <= 0xFF9F) ? 0.5 : 1); }, 0) * t.h; }
 function textBox(t){
-  const w = [...t.t].reduce((a, ch) => a + (ch.codePointAt(0) < 0x80 ? 0.6 : 1), 0) * t.h;
+  const w = textW(t);
   let x0 = t.hj === 1 ? -w/2 : (t.hj === 2 ? -w : 0), x1 = x0 + w, y0 = 0, y1 = t.h;
   if (t.rot === 90) return {x1:t.x - y1, x2:t.x - y0, y1:t.y + x0, y2:t.y + x1};
   return {x1:t.x + x0, x2:t.x + x1, y1:t.y + y0, y2:t.y + y1};
@@ -2344,8 +2345,10 @@ function dxfString(L, title){
   g(0,"ENDSEC");
   g(0,"SECTION"); g(2,"ENTITIES");
   const line = (x1, y1, x2, y2, layer, ltp) => { g(0,"LINE"); g(8,layer); if (ltp) g(6,ltp); g(10,r6(x1)); g(20,r6(y1)); g(30,0); g(11,r6(x2)); g(21,r6(y2)); g(31,0); };
-  const text = (t, dx, dy) => { g(0,"TEXT"); g(8,t.layer); g(10,r6(t.x + dx)); g(20,r6(t.y + dy)); g(30,0); g(40,r6(t.h)); g(1,t.t);
-    if (t.rot) g(50,t.rot); if (t.hj) { g(72,t.hj); g(11,r6(t.x + dx)); g(21,r6(t.y + dy)); g(31,0); } };
+  const text = (t, dx, dy) => {               // 揃え（中央・右）は書き始めの位置に換算（CADによって揃え指定の扱いが違うため）
+    const w = textW(t), off = t.hj === 1 ? -w/2 : (t.hj === 2 ? -w : 0);
+    const x = t.x + dx + (t.rot === 90 ? 0 : off), y = t.y + dy + (t.rot === 90 ? off : 0);
+    g(0,"TEXT"); g(8,t.layer); g(10,r6(x)); g(20,r6(y)); g(30,0); g(40,r6(t.h)); g(1,t.t); if (t.rot) g(50,t.rot); };
   L.sheets.forEach((sh, si) => {
     // 図枠：用紙の外形と内枠、表題
     const x0 = sh.ox, x1 = sh.ox + L.pw*k, y1 = L.ph*k;
