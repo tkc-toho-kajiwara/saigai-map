@@ -181,6 +181,16 @@ td.slotname{font-weight:700}
 .layeropt .field{flex-wrap:wrap;margin:.2rem 0}
 .layeropt select{padding:.3rem;border:1px solid var(--line);border-radius:5px;background:var(--bg)}
 .layeropt .area{font-weight:700;color:var(--void)}
+.sidetabs{display:none}
+@media (max-width:639px){
+  .sidetabs{display:flex;gap:.4rem;margin:.1rem 0 .6rem}
+  .sidetabs button{flex:1;border:2px solid var(--line);background:var(--surface);border-radius:8px;padding:.55rem .4rem;font-size:1.05rem;font-weight:700;cursor:pointer}
+  .sidetabs button[data-side="L"]{color:var(--L)} .sidetabs button[data-side="R"]{color:var(--R)}
+  .sidetabs button[data-side="L"][aria-pressed="true"]{background:var(--L);border-color:var(--L);color:#fff}
+  .sidetabs button[data-side="R"][aria-pressed="true"]{background:var(--R);border-color:var(--R);color:#fff}
+  .sidetabs small{font-weight:400;font-size:.8rem;margin-left:.3rem}
+  .sides[data-one="L"] .side.R,.sides[data-one="R"] .side.L{display:none}
+}
 .autonote{padding:.6rem;color:var(--sub);font-size:.88rem}
 td select.base{min-width:5.2rem}
 .cum.pos{padding-right:.2rem}
@@ -237,7 +247,11 @@ td select.base{min-width:5.2rem}
         <button type="button" data-layer="remain" aria-pressed="false">残存地盤線</button>
       </div>
       <div class="layeropt" id="layerOpt" hidden></div>
-      <div class="sides">
+      <div class="sidetabs" id="sideTabs" role="group" aria-label="入力する側">
+        <button type="button" data-side="L" aria-pressed="true">◀ 左（L）<small id="cntL"></small></button>
+        <button type="button" data-side="R" aria-pressed="false">右（R） ▶<small id="cntR"></small></button>
+      </div>
+      <div class="sides" id="sides" data-one="L">
         <div class="side L"><h2>左（L）<small id="bL"></small></h2><table class="rows" id="tL"></table></div>
         <div class="side R"><h2>右（R）<small id="bR"></small></h2><table class="rows" id="tR"></table></div>
       </div>
@@ -959,12 +973,15 @@ function drawSVG(p, A, dirs, focus){
   out.push(`<text x="10" y="26" font-size="17" font-weight="700" fill="${col("--L")}">${lt}</text>`);
   out.push(`<text x="${W-10}" y="26" font-size="17" font-weight="700" text-anchor="end" fill="${col("--R")}">${rt}</text>`);
   out.push(`<text x="${W/2}" y="24" font-size="14" text-anchor="middle" fill="${col("--ink")}">${esc(p.id)}　${esc(p.route||"")}${num(p.sta) != null ? "　追加距離 " + f2(num(p.sta)) + "m" : ""}</text>`);
-  return {svg:out.join(""), W, H, s, step, LG};
+  return {svg:out.join(""), W, H, s, step, LG, x0:X(0)};
 }
 
 /* ---------- 入力タブ ---------- */
-let focus = null;
+let focus = null, LASTDRAW = null;
 let LAYER = "surface";
+let SIDE = "L";                                         // スマホ幅で表示する側
+function setSide(sd){ SIDE = sd; $("sides").dataset.one = sd;
+  document.querySelectorAll("#sideTabs [data-side]").forEach(b => b.setAttribute("aria-pressed", b.dataset.side === sd ? "true" : "false")); }
 const $ = id => document.getElementById(id);
 function curPoint(){
   if (!S.points.length) return null;
@@ -1071,6 +1088,12 @@ function renderLayerBar(p){
       `<p class="hint" style="margin:.2rem 0 0">線の始点と終点は、控え線（または表面線）の上に置いてください。その線と残存地盤線で囲まれた部分を空洞として網掛けし、断面積を出します。</p>`;
   }
 }
+document.querySelectorAll("#sideTabs [data-side]").forEach(b => b.addEventListener("click", () => { setSide(b.dataset.side); focus = null; refresh(); }));
+$("mon").addEventListener("click", ev => {                 // 図の左半分／右半分をタップで切り替え
+  if (window.innerWidth >= 640 || !LASTDRAW) return;
+  const r = $("mon").getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * LASTDRAW.W;
+  const sd = x < LASTDRAW.x0 ? "L" : "R"; if (sd !== SIDE) { setSide(sd); focus = null; refresh(); toast(sd === "L" ? "左（L）の表に切り替えました" : "右（R）の表に切り替えました"); }
+});
 document.querySelectorAll("#layerBar [data-layer]").forEach(b => b.addEventListener("click", () => {
   LAYER = b.dataset.layer; focus = null; renderInput(); }));
 function buildSubRows(side, p){
@@ -1123,7 +1146,10 @@ function refreshSub(p, LG){
 function refresh(){
   const p = curPoint(); if (!p) return;
   const A = analyze(p), dirs = directions();
-  const r = drawSVG(p, A, dirs, focus);
+  const r = drawSVG(p, A, dirs, focus); LASTDRAW = r;
+  setSide(focus && focus.side ? focus.side : SIDE);
+  const cnt = sd => LAYER === "surface" ? A.sides[sd].count : (LAYER === "back" ? r.LG.sides[sd].manual.length : r.LG.sides[sd].remain.length);
+  $("cntL").textContent = cnt("L") + "点"; $("cntR").textContent = cnt("R") + "点";
   const mon = $("mon");
   mon.setAttribute("viewBox", `0 0 ${r.W} ${r.H}`);
   mon.innerHTML = r.svg;
