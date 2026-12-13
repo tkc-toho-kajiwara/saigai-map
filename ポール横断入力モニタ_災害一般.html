@@ -263,7 +263,7 @@ td select.base{min-width:5.2rem}
       <div class="photos" style="margin-top:.75rem"><h3>写真</h3><div id="photoChk"></div></div>
       <div class="msgs" style="margin-top:.75rem"><h3>この点の確認</h3><div id="ptmsgs"></div></div>
       <p class="hint"><b>測り出しの基準：</b>表の1行目＝測点（0.00・0.00）が、この横断のすべての距離・高さ・空洞の原点です。測点を現場のどこに置くか（道路中心・路肩・擁壁天端など）は、測点タブの「基準位置」に点ごとに書いておきます（空欄なら「設定・保存」の既定値）。<br>距離・高さは前の点から。上り＋／下り−（±で符号切替）。距離0＝垂直、マイナス＝折り返し。
-        ブロック積・間知ブロック・石積・コンクリート・岩は「前の点→この点」の区間に、仕切り線と境線は「この点」に描きます。NOを押すと構造物の挿入・登録、行の挿入・削除ができます。
+        記号は「区間」（ブロック積・石積・モルタル吹付・法枠ブロックなど：前の点→この点）と「この点だけ」（ガードレール・植栽・仕切り線など）があり、「設定・保存」で追加できます。仕切り線は地盤線から下へ0.1m（設定で変更可）。境線は「この点」に描きます。NOを押すと構造物の挿入・登録、行の挿入・削除ができます。
         「入力する線」で厚み線（ブロックの控え・裏込め）と残存地盤線（吸い出し後の地盤）も入力でき、空洞の断面積を出します。</p>
     </div>
   </div>
@@ -386,6 +386,14 @@ td select.base{min-width:5.2rem}
     <div class="field"><label for="sUra">厚み線：裏込め厚(m)</label><input id="sUra" inputmode="decimal"><span class="hint" style="margin:0">点ごとに変える場合は入力タブの「厚み線」で</span></div>
     <div class="field"><label for="sVex">縦倍率</label><input id="sVex" inputmode="decimal"></div>
     <div class="field"><label for="sScale">図面縮尺 1/</label><input id="sScale" inputmode="decimal"><span class="hint" style="margin:0">境線（縦1mm）の長さに使います</span></div>
+    <div class="field"><label for="sDiv">仕切り線の長さ（地盤線から下）(m)</label><input id="sDiv" inputmode="decimal"></div>
+    <div class="field"><label for="sVLab">断面図の点の表示</label><select id="sVLab"><option value="no">点の番号</option><option value="el">標高（高さ）</option></select></div>
+    <h3 style="font-size:.95rem;margin:.8rem 0 .3rem">記号（追加・削除）</h3>
+    <p class="hint" style="margin:0 0 .3rem">「区間」は前の点→この点の間に、「この点だけ」はその点に描きます。ブロック積・石積・水面・仕切り線などの組込み記号は消せません。</p>
+    <div id="sSym"></div>
+    <div class="field" style="flex-wrap:wrap"><input id="symName" class="w" placeholder="記号名（例：落石防護柵）">
+      <select id="symKind"><option value="seg">区間（前の点→この点）</option><option value="pt">この点だけ</option></select>
+      <select id="symStyle"></select><button class="btn" id="symAdd">追加</button></div>
     <h3 style="font-size:.95rem;margin:.8rem 0 .3rem">登録済みの構造物</h3>
     <div id="sTpl"></div>
     <h3 style="font-size:.95rem;margin:.8rem 0 .3rem">写真区分（必須にチェック）</h3>
@@ -441,6 +449,27 @@ const QRKEY = "pole-saigai-qr-parts::" + SLOT;             // QR（複数枚）�
 const IS_PRACTICE = SLOT.startsWith("練習");
 const NROW = 19;                   // NO.2〜20
 const SYMS = ["", "ブロック積", "間知ブロック", "石積", "コンクリート", "岩", "水面", "仕切り線"];   // 水面＝この点の高さを水面高にする
+const SYM_SEG = ["ブロック積", "間知ブロック", "石積", "コンクリート", "岩"];         // 組込み：区間（前の点→この点）
+const SYM_PT = ["水面", "仕切り線"];                                                  // 組込み：この点だけ
+/* 追加できる記号の描き方 */
+const SYM_STYLES = {
+  pt:  [["gr","ガードレール（支柱＋ビーム）"],["gp","ガードパイプ（支柱＋パイプ）"],["tree","植栽（樹木）"],["post","汎用（縦線＋名前）"]],
+  seg: [["spray","モルタル吹付（薄い層＋点）"],["frame","法枠ブロック（枠の断面）"],["hatch","汎用ハッチ（斜線）"],["label","汎用（破線＋名前）"]]
+};
+const DEFAULT_SYMDEFS = [
+  {name:"ガードレール", kind:"pt", style:"gr"}, {name:"ガードパイプ", kind:"pt", style:"gp"}, {name:"植栽", kind:"pt", style:"tree"},
+  {name:"モルタル吹付", kind:"seg", style:"spray"}, {name:"法枠ブロック", kind:"seg", style:"frame"}
+];
+const symDef = n => (S.settings.symdefs || []).find(d => d.name === n);
+function symOptions(cur){                                    // 記号の選択肢（区間／点で分けて表示）
+  const defs = S.settings.symdefs || [];
+  const seg = [...SYM_SEG, ...defs.filter(d => d.kind === "seg").map(d => d.name)];
+  const pt = [...SYM_PT, ...defs.filter(d => d.kind === "pt").map(d => d.name)];
+  const o = n => `<option value="${esc(n)}" ${cur === n ? "selected" : ""}>${esc(n)}</option>`;
+  let h = `<option value="" ${cur ? "" : "selected"}>記号なし</option><optgroup label="区間（前の点→この点）">${seg.map(o).join("")}</optgroup><optgroup label="この点だけ">${pt.map(o).join("")}</optgroup>`;
+  if (cur && !seg.includes(cur) && !pt.includes(cur)) h += `<option value="${esc(cur)}" selected>${esc(cur)}（未登録）</option>`;
+  return h;
+}
 const CODES = ["道路端","路肩","側溝","水路肩","水路壁","水路底","法肩","法尻","畦畔","擁壁","構造物","田","畑","宅地","山林","地盤"];
 const DIR16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
 
@@ -517,6 +546,9 @@ function migrate(){
   renameSym(S);
   S.water ||= {}; S.routes ||= {}; S.lib ||= {points:[], parcels:[]}; S.meta ||= {}; S.layers ||= {};
   if (S.settings.refDefault == null) S.settings.refDefault = "";
+  if (!Array.isArray(S.settings.symdefs)) S.settings.symdefs = JSON.parse(JSON.stringify(DEFAULT_SYMDEFS));
+  if (S.settings.divLen == null) S.settings.divLen = 0.1;
+  if (!S.settings.vLabel) S.settings.vLabel = "no";
   if (S.settings.hikae == null) S.settings.hikae = 0.35;
   if (S.settings.ura == null) S.settings.ura = 0.30;
   S.settings.zone ||= 2;
@@ -695,8 +727,23 @@ function symbols(V, t){
     if (v.b || !v.sym) return;
     if (v.sym === "水面") return;
     if (v.sym === "仕切り線") {
-      G.lines.push({x1:v.x,y1:v.h-0.8,x2:v.x,y2:v.h+1.5,cls:"div"});
-      G.labels.push({x:v.x,y:v.h+1.6,t:v.code || "仕切り",cls:"div"}); return;
+      const dl = Number(S.settings.divLen) || 0.1;            // 地盤線から下へ（既定0.1m）
+      G.lines.push({x1:v.x,y1:v.h,x2:v.x,y2:v.h-dl,cls:"div"});
+      G.labels.push({x:v.x,y:v.h-dl,t:v.code || "仕切り",cls:"div",below:true}); return;
+    }
+    const def = symDef(v.sym);
+    const mm0 = (Number(S.settings.scale) || 100) / 1000;
+    if (def && def.kind === "pt") {                         // この点だけの記号
+      const x = v.x, h = v.h, tag = (y) => G.labels.push({x, y, t:v.sym, cls:"sym", vert:true});
+      if (def.style === "gr") { G.lines.push({x1:x,y1:h,x2:x,y2:h+0.8,cls:"sym"});
+        [[0.75],[0.55]].forEach(([y]) => G.lines.push({x1:x-0.12,y1:h+y,x2:x+0.12,y2:h+y,cls:"sym"}));
+        G.lines.push({x1:x-0.12,y1:h+0.55,x2:x-0.12,y2:h+0.75,cls:"sym"}); G.lines.push({x1:x+0.12,y1:h+0.55,x2:x+0.12,y2:h+0.75,cls:"sym"}); tag(h+0.85); }
+      else if (def.style === "gp") { G.lines.push({x1:x,y1:h,x2:x,y2:h+0.8,cls:"sym"});
+        [0.75, 0.55, 0.35].forEach(y => G.arcs.push({cx:x+0.05, cy:h+y, r:0.035, a0:0, a1:360})); tag(h+0.85); }
+      else if (def.style === "tree") { G.lines.push({x1:x,y1:h,x2:x,y2:h+0.35,cls:"sym"});
+        G.arcs.push({cx:x, cy:h+0.65, r:0.3, a0:0, a1:360}); G.arcs.push({cx:x-0.2, cy:h+0.5, r:0.18, a0:90, a1:270}); G.arcs.push({cx:x+0.2, cy:h+0.5, r:0.18, a0:-90, a1:90}); tag(h+1.0); }
+      else { G.lines.push({x1:x,y1:h,x2:x,y2:h+1.0,cls:"sym"}); tag(h+1.05); }
+      return;
     }
     const A = v.side === "L" ? v : V[i-1], B = v.side === "L" ? V[i+1] : v;
     if (!A || !B) return;
@@ -707,6 +754,18 @@ function symbols(V, t){
     const th = Math.atan2(uy, ux) * 180/Math.PI;                         // 線の向き（度）
     const mm = (Number(S.settings.scale) || 100) / 1000;                 // 図面上1mm（m）
     const semi = (k, r) => { const c = at(k, 0); G.arcs.push({cx:c.x, cy:c.h, r, a0:th-180, a1:th}); };  // 地山側の半円
+    if (def && def.kind === "seg") {                        // 追加した区間記号（f＞0 が地山側、f＜0 が空側）
+      const mid = at(len/2, 0), lab = () => G.labels.push({x:mid.x - uy*0.25, y:mid.h + ux*0.25 + 0.05, t:v.sym, cls:"sym"});
+      if (def.style === "spray") { const d = 0.06; L(at(0,d), at(len,d), "symthin");
+        for (let k = 3*mm; k < len; k += 4*mm) { const c = at(k, d/2); G.arcs.push({cx:c.x, cy:c.h, r:0.5*mm, a0:0, a1:360}); } }
+      else if (def.style === "frame") { const n = Math.max(1, Math.round(len / 2)), w = Math.min(0.3, len/(2*n)), hgt = 0.3;
+        for (let j = 0; j < n; j++) { const c = (j+0.5) * len / n;
+          const p1 = at(c-w/2, 0), p2 = at(c-w/2, -hgt), p3 = at(c+w/2, -hgt), p4 = at(c+w/2, 0);
+          L(p1,p2,"sym"); L(p2,p3,"sym"); L(p3,p4,"sym"); G.polys.push({pts:[p1,p2,p3,p4], cls:"band"}); } }
+      else if (def.style === "hatch") { for (let k = 2*mm; k < len - 1*mm; k += 3*mm) L(at(k,0), at(k+1.5*mm, 2*mm), "sym"); lab(); }
+      else { L(at(0,-0.1), at(len,-0.1), "div"); lab(); }
+      return;
+    }
     if (v.sym === "ブロック積") {
       const nx = uy*t, ny = -ux*t;
       const A2 = {x:A.x+nx, h:A.h+ny}, B2 = {x:B.x+nx, h:B.h+ny};
@@ -910,7 +969,7 @@ function drawSVG(p, A, dirs, focus){
       pts.push(X(a.cx + a.r*Math.cos(ang)) + "," + Y(a.cy + a.r*Math.sin(ang))); }
     out.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${col("--stone")}" stroke-width="1.2"/>`);
   });
-  G.labels.forEach(lb => out.push(`<text x="${X(lb.x)}" y="${Y(lb.y)-2}" font-size="12" text-anchor="middle" fill="${col("--stone")}">${esc(lb.t)}</text>`));
+  G.labels.forEach(lb => lb.vert ? out.push(`<text transform="translate(${X(lb.x)+4},${Y(lb.y)-3}) rotate(-90)" font-size="10.5" fill="${col("--stone")}" stroke="${col("--surface")}" stroke-width="2.5" paint-order="stroke">${esc(lb.t)}</text>`) : out.push(`<text x="${X(lb.x)}" y="${lb.below ? Y(lb.y)+13 : Y(lb.y)-2}" font-size="${lb.cls === "sym" ? 10.5 : 12}" text-anchor="middle" fill="${col("--stone")}" stroke="${col("--surface")}" stroke-width="2.5" paint-order="stroke">${esc(lb.t)}</text>`));
   // 基準線・寸法
   const dlY = H - padB + 6;
   out.push(`<line x1="${X(xmin)}" y1="${dlY}" x2="${X(xmax)}" y2="${dlY}" stroke="${col("--sub")}" stroke-width="1"/>`);
@@ -918,8 +977,12 @@ function drawSVG(p, A, dirs, focus){
     out.push(`<line x1="${X(v.x)}" y1="${Y(v.h)}" x2="${X(v.x)}" y2="${dlY}" stroke="${col("--line")}" stroke-width="1"/>`);
     const lab = f2(Math.abs(v.x));
     out.push(`<text transform="translate(${X(v.x)+4},${dlY+6}) rotate(90)" font-size="11" fill="${col("--sub")}">${lab}</text>`);
-    const el = base != null ? f2(base + v.h) : sgn(v.h);
-    out.push(`<text transform="translate(${X(v.x)-3},${Y(v.h)-6}) rotate(-90)" font-size="10.5" fill="${col("--sub")}">${el}</text>`);
+    if (S.settings.vLabel === "el") {
+      const el = base != null ? f2(base + v.h) : sgn(v.h);
+      out.push(`<text transform="translate(${X(v.x)-3},${Y(v.h)-6}) rotate(-90)" font-size="10.5" fill="${col("--sub")}">${el}</text>`);
+    } else if (!v.b) {                                       // 点の番号（測点＝NO.1 は測点名で表示）
+      out.push(`<text x="${X(v.x)}" y="${Y(v.h)-8}" font-size="11.5" font-weight="700" text-anchor="middle" fill="${col(v.side==="L"?"--L":"--R")}" stroke="${col("--surface")}" stroke-width="3" paint-order="stroke">${v.no}</text>`);
+    }
   });
   // 厚み線・残存地盤線・空洞
   const fL = focus && focus.layer ? focus : null;
@@ -962,7 +1025,7 @@ function drawSVG(p, A, dirs, focus){
     const isF = focus && !focus.layer && focus.side===v.side && focus.no===v.no;
     out.push(`<circle cx="${X(v.x)}" cy="${Y(v.h)}" r="${isF?6:3.2}" fill="${col(v.side==="L"?"--L":"--R")}"${isF?` stroke="${col("--focus")}" stroke-width="3"`:""}/>`);
   });
-  if (LAYER !== "surface") V.forEach(v => { if (!v.b) out.push(`<text x="${X(v.x)-4}" y="${Y(v.h)+14}" font-size="10.5" text-anchor="end" fill="${col(v.side==="L"?"--L":"--R")}">NO.${v.no}</text>`); });
+  if (LAYER !== "surface" && S.settings.vLabel === "el") V.forEach(v => { if (!v.b) out.push(`<text x="${X(v.x)-4}" y="${Y(v.h)+14}" font-size="10.5" text-anchor="end" fill="${col(v.side==="L"?"--L":"--R")}">NO.${v.no}</text>`); });
   // 測点
   out.push(`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(0)}" y2="${Y(0)-34}" stroke="${col("--bp")}" stroke-width="2"/>`);
   out.push(`<circle cx="${X(0)}" cy="${Y(0)}" r="6" fill="${col("--surface")}" stroke="${col("--bp")}" stroke-width="2.5"/>`);
@@ -1032,7 +1095,7 @@ function buildRows(side, p){
   const T = $("t"+side);
   const narrow = window.innerWidth < 640;
   const numCell = (f, i, no, r, lab) => `<div class="num"><input data-f="${f}" data-i="${i}" value="${esc(r[f])}" inputmode="decimal" aria-label="${side}NO.${no} ${lab}"><button type="button" data-flip="${f}" data-i="${i}" aria-label="符号切替">±</button></div><div class="cum" data-cum="${f}${i}"></div>`;
-  const symCell = (i, no, r) => `<div class="symc"><select data-f="sym" data-i="${i}" aria-label="${side}NO.${no} 記号">${SYMS.map(s=>`<option value="${s}" ${r.sym===s?"selected":""}>${s||"記号なし"}</option>`).join("")}</select><button type="button" class="kl" data-kl="${i}" aria-pressed="${r.kl?"true":"false"}" title="この点に境線（縦1mm）">境線</button></div>`;
+  const symCell = (i, no, r) => `<div class="symc"><select data-f="sym" data-i="${i}" aria-label="${side}NO.${no} 記号">${symOptions(r.sym)}</select><button type="button" class="kl" data-kl="${i}" aria-pressed="${r.kl?"true":"false"}" title="この点に境線（縦1mm）">境線</button></div>`;
   const codeCell = (i, no, r) => `<input class="code" data-f="code" data-i="${i}" value="${esc(r.code)}" list="codes" placeholder="地物" aria-label="${side}NO.${no} 地物">`;
   let h = narrow ? `<tr><th>NO</th><th>距離</th><th>高さ</th></tr>` : `<tr><th>NO</th><th>距離</th><th>高さ</th><th>記号</th><th>地物</th></tr>`;
   h += `<tr class="fixed"><td class="no">1</td><td colspan="${narrow?2:4}">測点${refOf(p) ? "＝" + esc(refOf(p)) : ""}（0.00・0.00）</td></tr>`;
@@ -1615,6 +1678,7 @@ $("sZone").addEventListener("change", e => { S.settings.zone = Number(e.target.v
 function renderIO(){
   renderSlots();
   $("dTeam").value = DEV.team || ""; $("dPerson").value = DEV.person || ""; $("sZone").value = String(S.settings.zone || 2);
+  $("sDiv").value = S.settings.divLen; $("sVLab").value = S.settings.vLabel || "no"; renderSymDefs();
   $("sRef").value = S.settings.refDefault || ""; $("sHikae").value = S.settings.hikae; $("sUra").value = S.settings.ura;
   $("sNeed").value = S.settings.needLen; $("sThick").value = S.settings.thick; $("sVex").value = S.settings.vexag; $("sScale").value = S.settings.scale;
   $("sTpl").innerHTML = S.settings.templates.map((t, i) => `<div class="field"><span style="flex:1">${esc(t.name)}（${t.rows.length}行：${esc(t.rows.map(r => r.code || "").filter(Boolean).join("→"))}）</span><button class="btn danger" data-tdel="${i}" style="padding:.15rem .5rem">削除</button></div>`).join("") || `<p class="hint">入力タブでNOを押し「この行から構造物として登録」で追加できます</p>`;
@@ -1626,6 +1690,26 @@ function renderIO(){
   $("sPhotos").querySelectorAll("[data-pr]").forEach(el => el.addEventListener("change", () => { S.settings.photoCats[el.dataset.pr].req = el.checked; save(); }));
   $("sPhotos").querySelectorAll("[data-pn]").forEach(el => el.addEventListener("change", () => { S.settings.photoCats[el.dataset.pn].name = el.value.trim(); save(); }));
 }
+function renderSymDefs(){
+  const name = (k, st) => ((SYM_STYLES[k] || []).find(a => a[0] === st) || [, st])[1];
+  $("sSym").innerHTML = (S.settings.symdefs || []).map((d, i) => `<div class="field"><span style="flex:1"><b>${esc(d.name)}</b>　${d.kind === "pt" ? "この点だけ" : "区間"}・${esc(name(d.kind, d.style))}</span><button class="btn danger" data-sdel="${i}" style="padding:.15rem .5rem">削除</button></div>`).join("") || `<p class="hint">追加した記号はありません</p>`;
+  $("sSym").querySelectorAll("[data-sdel]").forEach(b => b.addEventListener("click", () => {
+    const d = S.settings.symdefs[b.dataset.sdel];
+    if (!confirm(`記号「${d.name}」を削除します（入力済みの行には名前だけ残り、図には描かれなくなります）`)) return;
+    S.settings.symdefs.splice(b.dataset.sdel, 1); save(); renderSymDefs(); }));
+  const fill = () => { $("symStyle").innerHTML = SYM_STYLES[$("symKind").value].map(a => `<option value="${a[0]}">${a[1]}</option>`).join(""); };
+  if (!$("symStyle").options.length) fill();
+  $("symKind").onchange = fill;
+}
+$("symAdd").addEventListener("click", () => {
+  const n = $("symName").value.trim();
+  if (!n) { toast("記号名を入れてください"); return; }
+  if (SYMS.includes(n) || (S.settings.symdefs || []).some(d => d.name === n)) { toast("同じ名前の記号があります"); return; }
+  (S.settings.symdefs ||= []).push({name:n, kind:$("symKind").value, style:$("symStyle").value});
+  $("symName").value = ""; save(); renderSymDefs(); toast(`記号「${n}」を追加しました`);
+});
+$("sDiv").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v > 0) { S.settings.divLen = v; save(); } else e.target.value = S.settings.divLen; });
+$("sVLab").addEventListener("change", e => { S.settings.vLabel = e.target.value; save(); });
 $("sRef").addEventListener("change", e => { S.settings.refDefault = e.target.value.trim(); save(); });
 [["sHikae","hikae",0],["sUra","ura",1]].forEach(([id, k, z]) =>
   $(id).addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && (z ? v >= 0 : v > 0)) { S.settings[k] = v; save(); } else e.target.value = S.settings[k]; }));
@@ -1662,6 +1746,7 @@ function mergeProject(P){
   (P.lib?.parcels || []).forEach(q => { if (!S.lib.parcels.some(o => o.name === q.name)) S.lib.parcels.push(q); });
   Object.entries(P.routes || {}).forEach(([r, v]) => { S.routes[r] ||= {}; S.routes[r].closed = !!(S.routes[r].closed || (v && v.closed)); });
   (P.settings?.templates || []).forEach(t => { if (!S.settings.templates.some(o => o.name === t.name)) S.settings.templates.push(t); });
+  (P.settings?.symdefs || []).forEach(d => { if (!S.settings.symdefs.some(o => o.name === d.name)) S.settings.symdefs.push(d); });
   const copyData = id => { S.cross[id] = JSON.parse(JSON.stringify(P.cross[id] || {L:emptyRows(), R:emptyRows()}));
     if (P.layers[id]) S.layers[id] = fixLayer(JSON.parse(JSON.stringify(P.layers[id]))); else delete S.layers[id];
     S.photos[id] = JSON.parse(JSON.stringify(P.photos[id] || {})); if (P.water[id] != null) S.water[id] = P.water[id]; else delete S.water[id];
