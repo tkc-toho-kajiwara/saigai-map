@@ -156,6 +156,7 @@ table.grid tr.click:hover td{background:var(--bg)}
 body.has-slot .monitorwrap{top:calc(env(safe-area-inset-top,0px) + var(--hdrh,3.2rem) + .3rem)}
 .qrbanner{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem;padding:.5rem .75rem;margin-bottom:.6rem;border:1px solid var(--line);
   border-left:6px solid var(--ok);background:var(--surface)}
+.qrbanner[hidden],.slotrow[hidden],.practice[hidden]{display:none!important}      /* hidden 属性を優先（空の欄を出さない） */
 .qrbanner.warn{border-left-color:var(--warn);background:var(--warnbg)}
 .qrbanner.err{border-left-color:var(--err);background:var(--errbg)}
 .qrbanner span{flex:1;min-width:12rem;white-space:pre-line}
