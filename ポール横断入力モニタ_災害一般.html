@@ -259,7 +259,7 @@ td select.base{min-width:5.2rem}
         <div class="field" style="margin:0"><label for="wl">測点からの高さ(m)</label><input id="wl" inputmode="decimal" placeholder="なし">
         <button type="button" class="btn" id="wlFlip" style="padding:.25rem .6rem">±</button>
         <button type="button" class="btn" id="wlFocus" style="padding:.25rem .6rem">選択中の点の高さにする</button></div>
-        <p class="hint" style="margin:.2rem 0 0">水面より低い部分を水色で表示します。表の記号「水面」でも指定できます（その点の高さ）。</p></div>
+        <p class="hint" style="margin:.2rem 0 0">水面線は岸（地盤線）から少しあけて描き、閉じません。対岸までデータがない側は地盤線の端まで描きます。表の記号「水面」でも指定できます（その点の高さ）。</p></div>
       <div class="photos" style="margin-top:.75rem"><h3>写真</h3><div id="photoChk"></div></div>
       <div class="msgs" style="margin-top:.75rem"><h3>この点の確認</h3><div id="ptmsgs"></div></div>
       <p class="hint"><b>測り出しの基準：</b>表の1行目＝測点（0.00・0.00）が、この横断のすべての距離・高さ・空洞の原点です。測点を現場のどこに置くか（道路中心・路肩・擁壁天端など）は、測点タブの「基準位置」に点ごとに書いておきます（空欄なら「設定・保存」の既定値）。<br>距離・高さは前の点から。上り＋／下り−（±で符号切替）。距離0＝垂直、マイナス＝折り返し。
@@ -387,6 +387,7 @@ td select.base{min-width:5.2rem}
     <div class="field"><label for="sVex">縦倍率</label><input id="sVex" inputmode="decimal"></div>
     <div class="field"><label for="sScale">図面縮尺 1/</label><input id="sScale" inputmode="decimal"><span class="hint" style="margin:0">境線（縦1mm）の長さに使います</span></div>
     <div class="field"><label for="sDiv">仕切り線の長さ（地盤線から下）(m)</label><input id="sDiv" inputmode="decimal"></div>
+    <div class="field"><label for="sWlGap">水面線と岸の間隔（図面上mm）</label><input id="sWlGap" inputmode="decimal"><span class="hint" style="margin:0">5〜10mm。対岸のデータがない側は地盤線の端まで</span></div>
     <div class="field"><label for="sVLab">断面図の点の表示</label><select id="sVLab"><option value="no">点の番号</option><option value="el">標高（高さ）</option></select></div>
     <h3 style="font-size:.95rem;margin:.8rem 0 .3rem">記号（追加・削除）</h3>
     <p class="hint" style="margin:0 0 .3rem">「区間」は前の点→この点の間に、「この点だけ」はその点に描きます。ブロック積・石積・水面・仕切り線などの組込み記号は消せません。</p>
@@ -429,7 +430,12 @@ td select.base{min-width:5.2rem}
 </dialog>
 <dialog id="rowMenu">
   <h3 id="rmTitle"></h3>
-  <div><b style="font-size:.85rem">構造物を挿入（この行から）</b><div class="list" id="rmTpl"></div></div>
+  <div><b style="font-size:.85rem">構造物を挿入（この行から）</b>
+    <div class="field" style="flex-wrap:wrap;font-size:.85rem;margin:.3rem 0">
+      <label for="rmAng">当たる角度(°)</label><input id="rmAng" inputmode="decimal" value="90" style="width:4.5rem">
+      <label for="rmDh">終わりの高さ差(m)</label><input id="rmDh" inputmode="decimal" value="0" style="width:4.5rem">
+      <span class="hint" id="rmInfo" style="margin:0;width:100%"></span></div>
+    <div class="list" id="rmTpl"></div></div>
   <div class="btns">
     <button class="btn" id="rmReg">この行から構造物として登録</button>
     <button class="btn" id="rmIns">空行を挿入</button>
@@ -548,6 +554,7 @@ function migrate(){
   if (S.settings.refDefault == null) S.settings.refDefault = "";
   if (!Array.isArray(S.settings.symdefs)) S.settings.symdefs = JSON.parse(JSON.stringify(DEFAULT_SYMDEFS));
   if (S.settings.divLen == null) S.settings.divLen = 0.1;
+  if (S.settings.wlGap == null) S.settings.wlGap = 5;
   if (!S.settings.vLabel) S.settings.vLabel = "no";
   if (S.settings.hikae == null) S.settings.hikae = 0.35;
   if (S.settings.ura == null) S.settings.ura = 0.30;
@@ -811,8 +818,9 @@ function waterRegions(V, wl){
     if (cur && b.h < wl) cur.push({x:b.x, h:b.h});
     if (cur && a.h < wl && b.h >= wl) { const x = cross(a, b); cur.push({x, h:wl}); out.push(cur); cur = null; }
   }
-  if (cur) { const l = V[V.length-1]; cur.push({x:l.x, h:wl}); out.push(cur); }
-  return out.map(poly => ({x1:Math.min(...poly.map(q=>q.x)), x2:Math.max(...poly.map(q=>q.x)), wl, poly}));
+  if (cur) { const l = V[V.length-1]; cur.push({x:l.x, h:wl}); cur.openEnd = true; out.push(cur); }
+  if (out.length && V.length && V[0].h < wl) out[0].openStart = true;
+  return out.map(poly => ({x1:Math.min(...poly.map(q=>q.x)), x2:Math.max(...poly.map(q=>q.x)), wl, poly, open1:!!poly.openStart, open2:!!poly.openEnd}));
 }
 /* ---------- 厚み線・残存地盤線・空洞 ---------- */
 function lineX(a, b, c, d){                                  // 直線ab と 直線cd の交点
@@ -949,11 +957,16 @@ function drawSVG(p, A, dirs, focus){
     out.push(`<line x1="${padL-10}" y1="${Y(gh)}" x2="${W-padR+10}" y2="${Y(gh)}" stroke="${col("--grid")}" stroke-width="1"/>`);
   // 水
   G.water.forEach(w => {
-    if (w.poly) out.push(`<polygon points="${w.poly.map(q=>X(q.x)+","+Y(q.h)).join(" ")}" fill="${col("--waterfill")}"/>`);
-    out.push(`<line x1="${X(w.x1)}" y1="${Y(w.wl)}" x2="${X(w.x2)}" y2="${Y(w.wl)}" stroke="${col("--water")}" stroke-width="2"/>`);
-    const mx = X((w.x1+w.x2)/2), my = Y(w.wl);
-    out.push(`<polygon points="${mx-7},${my-13} ${mx+7},${my-13} ${mx},${my-3}" fill="none" stroke="${col("--water")}" stroke-width="1.6"/>`);
-    out.push(`<text x="${mx+10}" y="${my-6}" font-size="12" fill="${col("--water")}">WL ${base!=null?f2(base+w.wl):sgn(w.wl)}</text>`);
+    /* 水面線：岸（地盤線）との間を図面上 wlGap mm あけて閉じない。対岸までデータがない側は地盤線の端まで */
+    const gap = Math.min((Number(S.settings.wlGap) || 5) * (Number(S.settings.scale) || 100) / 1000, (w.x2 - w.x1) * 0.2);   // 狭い水路では水面幅の2割まで
+    let a = w.open1 ? w.x1 : w.x1 + gap, b = w.open2 ? w.x2 : w.x2 - gap;
+    if (b - a < 1e-3) { a = w.x1; b = w.x2; }
+    const my = Y(w.wl), mx = X((a+b)/2);
+    out.push(`<line x1="${X(a)}" y1="${my}" x2="${X(b)}" y2="${my}" stroke="${col("--water")}" stroke-width="1.8"/>`);
+    // 水位記号：▽の頂点が水面線、下に短い線3本
+    out.push(`<polygon points="${mx-8},${my-13} ${mx+8},${my-13} ${mx},${my}" fill="none" stroke="${col("--water")}" stroke-width="1.5"/>`);
+    [[4,9],[8,6],[12,3]].forEach(([dy, hw]) => out.push(`<line x1="${mx-hw}" y1="${my+dy}" x2="${mx+hw}" y2="${my+dy}" stroke="${col("--water")}" stroke-width="1.4"/>`));
+    out.push(`<text x="${mx+12}" y="${my-5}" font-size="12" fill="${col("--water")}">WL ${base!=null?f2(base+w.wl):sgn(w.wl)}</text>`);
   });
   // 記号
   G.polys.forEach(pg => out.push(`<polygon points="${pg.pts.map(q=>X(q.x)+","+Y(q.h)).join(" ")}" fill="${col("--stone")}" fill-opacity=".12"/>`));
@@ -1439,8 +1452,17 @@ function openRowMenu(side, i){
     : `<span class="hint">登録された構造物はありません</span>`;
   $("rmTpl").querySelectorAll("[data-tpl]").forEach(b => b.addEventListener("click", () => {
     insertRows(S.settings.templates[b.dataset.tpl]); $("rowMenu").close(); }));
+  $("rmAng").value = "90"; $("rmDh").value = "0"; rmInfo();
   $("rowMenu").showModal();
 }
+function rmInfo(){
+  const a = num($("rmAng").value), dh = num($("rmDh").value);
+  const ok = a != null && !Number.isNaN(a) && a >= 10 && a <= 90;
+  $("rmInfo").textContent = !ok ? "角度は10〜90°で入れてください（直角＝90°）"
+    : `直角＝90°。斜めに当たると幅が ×${(1/Math.sin(a*Math.PI/180)).toFixed(3)} に伸びます` +
+      (dh && !Number.isNaN(dh) ? `。終わりが始まりより ${sgn(dh)}m（距離に比例して配分）` : "。地盤が上下する場合は「終わりの高さ差」に入れます");
+}
+$("rmAng").addEventListener("input", rmInfo); $("rmDh").addEventListener("input", rmInfo);
 function fitRows(rows){
   const extra = rows.slice(NROW);
   if (extra.some(r => norm(r.d) !== "" || norm(r.h) !== "")) toast(`NO.${NROW+1}を超えた行は入りきらないため削除しました`);
@@ -1449,11 +1471,22 @@ function fitRows(rows){
 function insertRows(tpl){
   const c = crossOf(menuCtx.id), rows = c[menuCtx.side];
   const add = tpl.rows.map(r => Object.assign(blankRow(), JSON.parse(JSON.stringify(r))));
+  /* 斜めに当たる：距離を 1/sin(角度) 倍に伸ばす。地盤が上下：高さ差を距離に比例して各行に配分 */
+  const ang = num($("rmAng").value), dh = num($("rmDh").value);
+  if (ang == null || Number.isNaN(ang) || ang < 10 || ang > 90) { toast("角度は10〜90°で入れてください"); return; }
+  const k = 1 / Math.sin(ang * Math.PI / 180), DH = dh != null && !Number.isNaN(dh) ? dh : 0;
+  const r3 = v => String(Math.round(v * 1000) / 1000);
+  if (Math.abs(k - 1) > 1e-9) add.forEach(r => { const d = num(r.d); if (d != null && !Number.isNaN(d)) r.d = r3(d * k); });
+  if (DH) {
+    const ds = add.map(r => Math.abs(num(r.d) || 0)), tot = ds.reduce((a, b) => a + b, 0);
+    add.forEach((r, j) => { const part = tot > 0 ? DH * ds[j] / tot : (j === add.length - 1 ? DH : 0);
+      if (part) r.h = r3((num(r.h) || 0) + part); });
+  }
   rows.splice(menuCtx.i, 0, ...add);
   if (tpl.edgeKl && menuCtx.i > 0) rows[menuCtx.i - 1].kl = true;
   c[menuCtx.side] = fitRows(rows); touch(menuCtx.id);
   focus = {side:menuCtx.side, no:menuCtx.i + 2}; save(); renderInput();
-  toast(`${tpl.name} を挿入しました`);
+  toast(`${tpl.name} を挿入しました` + (Math.abs(k - 1) > 1e-9 ? `（${ang}°・幅×${k.toFixed(3)}）` : "") + (DH ? `（高さ差${sgn(DH)}m）` : ""));
 }
 $("rmIns").addEventListener("click", () => { const c = crossOf(menuCtx.id);
   c[menuCtx.side].splice(menuCtx.i, 0, blankRow()); c[menuCtx.side] = fitRows(c[menuCtx.side]); touch(menuCtx.id);
@@ -1679,7 +1712,7 @@ $("sZone").addEventListener("change", e => { S.settings.zone = Number(e.target.v
 function renderIO(){
   renderSlots();
   $("dTeam").value = DEV.team || ""; $("dPerson").value = DEV.person || ""; $("sZone").value = String(S.settings.zone || 2);
-  $("sDiv").value = S.settings.divLen; $("sVLab").value = S.settings.vLabel || "no"; renderSymDefs();
+  $("sDiv").value = S.settings.divLen; $("sWlGap").value = S.settings.wlGap; $("sVLab").value = S.settings.vLabel || "no"; renderSymDefs();
   $("sRef").value = S.settings.refDefault || ""; $("sHikae").value = S.settings.hikae; $("sUra").value = S.settings.ura;
   $("sNeed").value = S.settings.needLen; $("sThick").value = S.settings.thick; $("sVex").value = S.settings.vexag; $("sScale").value = S.settings.scale;
   $("sTpl").innerHTML = S.settings.templates.map((t, i) => `<div class="field"><span style="flex:1">${esc(t.name)}（${t.rows.length}行：${esc(t.rows.map(r => r.code || "").filter(Boolean).join("→"))}）</span><button class="btn danger" data-tdel="${i}" style="padding:.15rem .5rem">削除</button></div>`).join("") || `<p class="hint">入力タブでNOを押し「この行から構造物として登録」で追加できます</p>`;
@@ -1710,6 +1743,7 @@ $("symAdd").addEventListener("click", () => {
   $("symName").value = ""; save(); renderSymDefs(); toast(`記号「${n}」を追加しました`);
 });
 $("sDiv").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v > 0) { S.settings.divLen = v; save(); } else e.target.value = S.settings.divLen; });
+$("sWlGap").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v >= 0) { S.settings.wlGap = v; save(); } else e.target.value = S.settings.wlGap; });
 $("sVLab").addEventListener("change", e => { S.settings.vLabel = e.target.value; save(); });
 $("sRef").addEventListener("change", e => { S.settings.refDefault = e.target.value.trim(); save(); });
 [["sHikae","hikae",0],["sUra","ura",1]].forEach(([id, k, z]) =>
