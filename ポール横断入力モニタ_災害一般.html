@@ -277,6 +277,13 @@ td select.base{min-width:5.2rem}
   <div class="panel">
     <h2>測点</h2>
     <p class="hint" style="margin-top:0">路線ごとに起点から順序1,2,3…を振ると、立ち方とL/Rの方位が決まります（水路は上流→下流を推奨）。</p>
+    <div class="field" style="flex-wrap:wrap;background:var(--Rbg);padding:.5rem;border-radius:6px">
+      <b>追加距離で測点を追加</b>
+      <label>追加距離(m) <input id="staDist" inputmode="decimal" placeholder="例 5.7"></label>
+      <label>路線 <input id="staRoute" class="w" style="width:7rem" placeholder="今の路線"></label>
+      <button class="btn primary" id="staAdd">追加</button>
+      <span class="hint" style="margin:0;width:100%">20mごとの杭（NO.0、NO.1…）＋端数で名前を付けます（5.7→NO.0+5.7、25.7→NO.1+5.7）。点番は表でいつでも書き換えられます。</span>
+    </div>
     <div class="btns">
       <button class="btn" id="addPt">点を追加</button>
       <button class="btn" id="seqOpen">測点を連続作成</button>
@@ -285,7 +292,7 @@ td select.base{min-width:5.2rem}
     </div>
     <div class="field" id="seqBox" hidden style="flex-wrap:wrap;background:var(--bg);padding:.5rem;border-radius:6px">
       <label>頭文字 <input id="seqPre" class="w" style="width:5rem" value="NO."></label>
-      <label>開始番号 <input id="seqStart" inputmode="decimal" value="0"></label>
+      <label>開始の杭番号 <input id="seqStart" inputmode="decimal" value="0"></label>
       <label>点数 <input id="seqCount" inputmode="decimal" value="10"></label>
       <label>間隔(m) <input id="seqPitch" inputmode="decimal" value="20"></label>
       <label>路線名 <input id="seqRoute" class="w" style="width:7rem" value="路線1"></label>
@@ -404,6 +411,7 @@ td select.base{min-width:5.2rem}
     <div class="field"><label for="sUra">厚み線：裏込め厚(m)</label><input id="sUra" inputmode="decimal"><span class="hint" style="margin:0">点ごとに変える場合は入力タブの「厚み線」で</span></div>
     <div class="field"><label for="sVex">縦倍率</label><input id="sVex" inputmode="decimal"></div>
     <div class="field"><label for="sScale">図面縮尺 1/</label><input id="sScale" inputmode="decimal"><span class="hint" style="margin:0">境線（縦1mm）の長さに使います</span></div>
+    <div class="field"><label for="sStaPitch">測点の杭間隔(m)・頭文字</label><input id="sStaPitch" inputmode="decimal" style="width:4rem"><input id="sStaPre" style="width:4rem"><span class="hint" style="margin:0">20m・NO. なら NO.0、NO.0+5.7、NO.1…</span></div>
     <div class="field"><label for="sDiv">仕切り線の長さ（地盤線から下）(m)</label><input id="sDiv" inputmode="decimal"></div>
     <div class="field"><label for="sWlGap">水面線と岸の間隔（図面上mm）</label><input id="sWlGap" inputmode="decimal"><span class="hint" style="margin:0">5〜10mm。対岸のデータがない側は地盤線の端まで</span></div>
     <div class="field"><label for="sVLab">断面図の点の表示</label><select id="sVLab"><option value="no">点の番号</option><option value="el">標高（高さ）</option></select></div>
@@ -513,7 +521,8 @@ function blankProject(){
     settings:{ refDefault:"", needLen:5, thick:0.35, hikae:0.35, ura:0.30, vexag:1, scale:100, templates:JSON.parse(JSON.stringify(DEFAULT_TEMPLATES)),
       photoCats:[{name:"近景（測点）",req:true},{name:"遠景（L方向）",req:true},{name:"遠景（R方向）",req:true},
                  {name:"路線方向（起点側）",req:true},{name:"路線方向（終点側）",req:true}] },
-    points:[], cross:{}, layers:{}, photos:{}, water:{}, routes:{}, lib:{points:[], parcels:[]}, current:null };
+    points:[{id:"NO.0", route:"路線1", kind:"測点", order:1, sta:0, team:"", x:null, y:null, h:null}],   // 最初から NO.0 を置く
+    cross:{}, layers:{}, photos:{}, water:{}, routes:{"路線1":{closed:false}}, lib:{points:[], parcels:[]}, current:"NO.0" };
 }
 function sampleProject(){
   const P = blankProject();
@@ -573,6 +582,8 @@ function migrate(){
   if (!Array.isArray(S.settings.symdefs)) S.settings.symdefs = JSON.parse(JSON.stringify(DEFAULT_SYMDEFS));
   if (S.settings.divLen == null) S.settings.divLen = 0.1;
   if (S.settings.wlGap == null) S.settings.wlGap = 5;
+  if (S.settings.staPitch == null) S.settings.staPitch = 20;
+  if (S.settings.staPre == null) S.settings.staPre = "NO.";
   if (!S.settings.vLabel) S.settings.vLabel = "no";
   if (S.settings.hikae == null) S.settings.hikae = 0.35;
   if (S.settings.ura == null) S.settings.ura = 0.30;
@@ -678,6 +689,19 @@ function angleText(d){
   if (!d || d.angle == null) return "";
   const side = d.inside ? `（画地内＝${d.inside}側）` : "（R側の角）";
   return `内角 ${d.angle.toFixed(1)}° → 1/2＝${(d.angle/2).toFixed(1)}° ${side}`;
+}
+/* 測点名：追加距離から（例 20m杭：0→NO.0、5.7→NO.0+5.7、20→NO.1、25.7→NO.1+5.7） */
+function staName(sta, pre){
+  const P = Number(S.settings.staPitch) || 20, px = pre != null ? pre : (S.settings.staPre ?? "NO.");
+  const v = Math.round(sta * 1000) / 1000, n = Math.floor(v / P + 1e-9), r = Math.round((v - n * P) * 1000) / 1000;
+  return r < 0.005 ? `${px}${n}` : `${px}${n}+${String(Math.round(r * 100) / 100)}`;
+}
+function reorderRoute(route){                                  // 追加距離の順に順序を振り直す
+  const arr = S.points.filter(p => p.route === route && num(p.sta) != null);
+  if (arr.length !== S.points.filter(p => p.route === route).length) return;
+  arr.sort((a, b) => num(a.sta) - num(b.sta)).forEach((p, i) => p.order = i + 1);
+  const slots = []; S.points.forEach((p, i) => { if (p.route === route) slots.push(i); });     // 一覧・◀▶の並びも追加距離の順に
+  slots.forEach((idx, k) => { S.points[idx] = arr[k]; });
 }
 const refOf = p => String((p && p.ref) || S.settings.refDefault || "").trim();      // 測点の基準位置（測り出しの原点）
 function crossOf(id){ return S.cross[id] ||= {L:emptyRows(), R:emptyRows()}; }
@@ -1377,14 +1401,25 @@ $("seqMake").addEventListener("click", () => {
   if (!cnt) { toast("点数を入れてください"); return; }
   const base = S.points.filter(p => p.route === route).reduce((m, p) => Math.max(m, Number(p.order) || 0), 0);
   let made = 0, dup = 0;
+  const P = Number(S.settings.staPitch) || 20;
   for (let i = 0; i < cnt; i++) {
-    const id = pre + (st + i);
+    const sta = Math.round((st * P + i * pitch) * 1000) / 1000, id = staName(sta, pre);   // 開始番号は杭番号（NO.○）
     if (S.points.some(p => p.id === id)) { dup++; continue; }
-    S.points.push({id, route, kind:"測点", order:base + made + 1, sta:Math.round((st + i)*pitch*1000)/1000, team, x:null, y:null, h:null});
+    S.points.push({id, route, kind:"測点", order:base + made + 1, sta, team, x:null, y:null, h:null});
     made++;
   }
-  S.routes[route] ||= {closed:false};
+  S.routes[route] ||= {closed:false}; reorderRoute(route);
   save(); renderPoints(); toast(`${made}点を作成しました` + (dup ? `（${dup}点は同名があるため作成せず）` : ""));
+});
+$("staAdd").addEventListener("click", () => {
+  const sta = num($("staDist").value);
+  if (sta == null || Number.isNaN(sta) || sta < 0) { toast("追加距離(m)を入れてください（例：5.7、25.7）"); return; }
+  const cur = S.points.find(p => p.id === S.current), route = $("staRoute").value.trim() || (cur && cur.route) || "路線1";
+  const id = staName(sta);
+  if (S.points.some(p => p.id === id)) { toast(`${id} はすでにあります`); return; }
+  S.points.push({id, route, kind:"測点", order:9999, sta, team:DEV.team || "", x:null, y:null, h:null});
+  S.routes[route] ||= {closed:false}; reorderRoute(route);
+  S.current = id; $("staDist").value = ""; save(); renderPoints(); toast(`${id}（${route}）を追加しました`);
 });
 $("addPt").addEventListener("click", () => {
   let n = S.points.length + 1; while (S.points.some(p => p.id === "P"+n)) n++;
@@ -1746,6 +1781,7 @@ $("sZone").addEventListener("change", e => { S.settings.zone = Number(e.target.v
 function renderIO(){
   renderSlots(); try { renderDxfPanel(); } catch(e) { $("dxInfo").textContent = "配置の計算でエラー：" + e.message; }
   $("dTeam").value = DEV.team || ""; $("dPerson").value = DEV.person || ""; $("sZone").value = String(S.settings.zone || 2);
+  $("sStaPitch").value = S.settings.staPitch; $("sStaPre").value = S.settings.staPre;
   $("sDiv").value = S.settings.divLen; $("sWlGap").value = S.settings.wlGap; $("sVLab").value = S.settings.vLabel || "no"; renderSymDefs();
   $("sRef").value = S.settings.refDefault || ""; $("sHikae").value = S.settings.hikae; $("sUra").value = S.settings.ura;
   $("sNeed").value = S.settings.needLen; $("sThick").value = S.settings.thick; $("sVex").value = S.settings.vexag; $("sScale").value = S.settings.scale;
@@ -1776,6 +1812,8 @@ $("symAdd").addEventListener("click", () => {
   (S.settings.symdefs ||= []).push({name:n, kind:$("symKind").value, style:$("symStyle").value});
   $("symName").value = ""; save(); renderSymDefs(); toast(`記号「${n}」を追加しました`);
 });
+$("sStaPitch").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v > 0) { S.settings.staPitch = v; save(); } else e.target.value = S.settings.staPitch; });
+$("sStaPre").addEventListener("change", e => { S.settings.staPre = e.target.value; save(); });
 $("sDiv").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v > 0) { S.settings.divLen = v; save(); } else e.target.value = S.settings.divLen; });
 $("sWlGap").addEventListener("change", e => { const v = num(e.target.value); if (v != null && !Number.isNaN(v) && v >= 0) { S.settings.wlGap = v; save(); } else e.target.value = S.settings.wlGap; });
 $("sVLab").addEventListener("change", e => { S.settings.vLabel = e.target.value; save(); });
