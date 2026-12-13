@@ -1874,6 +1874,7 @@ function mergeProject(P){
     if (im && (!lm || im.t > lm.t)) { res.conflicts.push(`${q.id}：${who(im)} の入力を採用（${who(lm)} を置き換え）`); copyData(q.id); res.updated++; }
     else { res.conflicts.push(`${q.id}：${who(lm)} の入力を維持（${who(im)} は古いため不採用）`); res.kept++; }
   });
+  [...new Set(S.points.map(p => p.route).filter(Boolean))].forEach(reorderRoute);   // 班ごとに付けた順序を追加距離の順に振り直す
   return res;
 }
 $("mergeJson").addEventListener("change", async e => {
