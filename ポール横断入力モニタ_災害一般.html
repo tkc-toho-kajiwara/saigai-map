@@ -397,6 +397,14 @@ td select.base{min-width:5.2rem}
     <textarea class="rep" id="repText" rows="5" placeholder="旧点番,新点番&#10;BP001,K-1&#10;BP002,K-2" aria-label="点番置換表（貼り付け）"></textarea>
     <div class="btns"><button class="btn primary" id="repCheck">内容を確認する</button></div>
   </div>
+  <div class="panel" id="elvPanel">
+    <h2>センター（測点）の標高を入れ替える</h2>
+    <p class="hint" style="margin-top:0">CSV（点番,標高）で、測点の標高だけをまとめて入れ替えます。横断の高さは測点からの差なので、横断図・DL線・DXFは新しい標高でそのまま描き直されます（横断・写真などの入力には触りません）。1行目は見出しでも構いません。実行前に確認が出ます。</p>
+    <div class="btns"><label class="btn">CSVファイルを選ぶ<input type="file" id="elvFile" accept=".csv,.txt" hidden></label>
+      <button class="btn" id="elvExport">いまの標高をCSVで書き出す</button></div>
+    <textarea class="rep" id="elvText" rows="5" placeholder="点番,標高&#10;NO.0,123.456&#10;NO.0+5.7,123.512" aria-label="点番と標高（貼り付け）"></textarea>
+    <div class="btns"><button class="btn primary" id="elvGo">標高を入れ替える</button></div>
+  </div>
   <div class="panel">
     <h2>この端末の班</h2>
     <div class="field"><label for="dTeam">班名</label><input id="dTeam" class="w" placeholder="例：A班"></div>
@@ -2227,6 +2235,47 @@ $("repGo").addEventListener("click", () => {
   S.lib.parcels.forEach(pc => { pc.ids = pc.ids.map(rn); });
   focus = null; PV.fitted = false; repCtx = null; saveNow(); $("repDlg").close();
   toast(`${P.replace.length}点の点番を置き換えました`); showTab("points");
+});
+
+/* ---------- センター（測点）の標高を入れ替える：CSV（点番,標高） ---------- */
+function elvApply(text){
+  const rows = parseRepCsv(text);
+  if (rows.length && num(rows[0][1]) == null && !S.points.some(p => p.id === rows[0][0])) rows.shift();   // 「点番,標高」などの見出し
+  if (!rows.length) { toast("表が空です（点番,標高）"); return; }
+  const want = new Map(), bad = [], conflict = [], missing = [];
+  rows.forEach(c => { const id = c[0] || "", v = (c[1] || "").replace(/[，]/g, "").trim(), h = num(v);
+    if (!id) return;
+    if (v === "" || h == null || Number.isNaN(h)) { bad.push(id); return; }
+    if (want.has(id) && want.get(id) !== h) { conflict.push(id); return; }
+    want.set(id, h); });
+  conflict.forEach(id => want.delete(id));
+  const chg = [], same = [];
+  want.forEach((h, id) => { const p = S.points.find(q => q.id === id);
+    if (!p) missing.push(id); else if (num(p.h) === h) same.push(id); else chg.push([p, h]); });
+  const list = a => a.slice(0, 10).join("、") + (a.length > 10 ? ` ほか${a.length - 10}件` : "");
+  let msg = `標高を入れ替える測点：${chg.length}点（いまの測点 ${S.points.length}点のうち）`;
+  if (chg.length) msg += "\n例：" + chg.slice(0, 3).map(([p, h]) => `${p.id} ${num(p.h) == null ? "なし" : f2x(num(p.h))} → ${f2x(h)}`).join("　");
+  if (same.length) msg += `\n同じ標高のため変更なし：${same.length}点`;
+  if (missing.length) msg += `\n見つからない点番（無視）：${list(missing)}`;
+  if (bad.length) msg += `\n標高が空欄か数値でない（無視）：${list(bad)}`;
+  if (conflict.length) msg += `\n同じ点番に別の標高が書かれている（無視）：${list(conflict)}`;
+  if (!chg.length) { alert(msg + "\n\n入れ替える測点がありません"); return; }
+  if (!confirm(msg + "\n\n入れ替えますか（入れ替え前のプロジェクトを控えとして書き出します）")) return;
+  saveFile(`ポール横断_${SLOT ? safeName(SLOT) + "_" : ""}標高入替前_${stamp()}.json`, JSON.stringify(withSlot(), null, 1));
+  chg.forEach(([p, h]) => { p.h = h; });
+  PV.fitted = false; saveNow(); toast(`${chg.length}点の標高を入れ替えました`); showTab("points");
+}
+const f2x = v => String(Math.round(v * 1000) / 1000);
+$("elvGo").addEventListener("click", () => elvApply($("elvText").value));
+$("elvFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const buf = await f.arrayBuffer(); let text;
+  try { text = new TextDecoder("utf-8", {fatal:true}).decode(buf); } catch(_) { text = new TextDecoder("shift_jis").decode(buf); }
+  $("elvText").value = text; e.target.value = ""; elvApply(text);
+});
+$("elvExport").addEventListener("click", () => {
+  const body = "点番,標高\r\n" + S.points.map(p => `${p.id},${num(p.h) == null ? "" : f2x(num(p.h))}`).join("\r\n") + "\r\n";
+  saveFile(`ポール横断_${SLOT ? safeName(SLOT) + "_" : ""}標高_${stamp()}.csv`, "\ufeff" + body);
 });
 
 /* ================= 横断図DXF：用紙（A1など）への自動配置 ================= */
