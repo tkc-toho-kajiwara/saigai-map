@@ -106,6 +106,7 @@ dialog h3{margin:0 0 .6rem;font-size:1rem}
 dialog .list{display:grid;gap:.4rem;margin:.4rem 0 .8rem}
 dialog .list button{text-align:left}
 .teamchip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:.15rem .7rem;font-size:.8rem;cursor:pointer;white-space:nowrap}
+.ckin{width:5.5rem;font:inherit;padding:.15rem .3rem;border:1px solid #9aa6b2;border-radius:4px;background:var(--bg);color:inherit}
 .teamchip.none{color:var(--err);border-color:var(--err)}
 .gpsbar{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;margin:-.3rem 0 .6rem;font-size:.85rem;color:var(--sub)}
 .gpsbar .btn{padding:.3rem .7rem}
@@ -338,7 +339,8 @@ td select.base{min-width:5.2rem}
     <h2>漏れチェック</h2>
     <div class="sum" id="sum"></div>
     <div class="scroll"><table class="grid" id="ckTable"></table></div>
-    <p class="hint">行をタップするとその点の入力に移ります。</p>
+    <p class="hint">行をタップするとその点の入力に移ります。担当班・入力した班はこの表で直接入力・修正できます。
+      担当班がなく何も入力されていない測点（事前に登録していない測点）は表に出しません。</p>
   </div>
   <div class="panel" id="voidPanel" hidden>
     <h2>吸い出し（空洞）の集計</h2>
@@ -519,8 +521,7 @@ const DEFAULT_TEMPLATES = [
 function blankProject(){
   return { version:1,
     settings:{ refDefault:"", needLen:5, thick:0.35, hikae:0.35, ura:0.30, vexag:1, scale:100, templates:JSON.parse(JSON.stringify(DEFAULT_TEMPLATES)),
-      photoCats:[{name:"近景（測点）",req:true},{name:"遠景（L方向）",req:true},{name:"遠景（R方向）",req:true},
-                 {name:"路線方向（起点側）",req:true},{name:"路線方向（終点側）",req:true}] },
+      photoCats:[{name:"状況写真",req:false}] },
     points:[{id:"NO.0", route:"路線1", kind:"測点", order:1, sta:0, team:"", x:null, y:null, h:null}],   // 最初から NO.0 を置く
     cross:{}, layers:{}, photos:{}, water:{}, routes:{"路線1":{closed:false}}, lib:{points:[], parcels:[]}, current:"NO.0" };
 }
@@ -545,7 +546,7 @@ function sampleProject(){
             [[2,0.05,"","道路端"],[1.2,1.1,"石積","法肩"],[2.5,0.3,"仕切り線","畑"]]);
   put("S1", [[0,-0.9,"ブロック積","水路壁"],[1.1,0,"","水路底"],[0,0.9,"ブロック積","水路壁"],[4,0.1,"","田"]],
             [[1.5,0.05,"","畦畔"],[3.8,0.2,"","田"]]);
-  P.photos = {K1:{"近景（測点）":true,"遠景（L方向）":true}};
+  P.photos = {K1:{"状況写真":true}};
   P.water = {S1:"-0.5"};
   P.routes = {"里道1":{closed:false}, "水路1":{closed:false}, "画地A":{closed:true}};
   // 閉合（画地）のサンプル：右回りで G1→G2→G3→G4→G5
@@ -575,8 +576,18 @@ function renameSym(P){                                    // 旧名「岸」→�
   Object.values((P && P.cross) || {}).forEach(c => ["L","R"].forEach(k => (c[k] || []).forEach(fix)));
   ((P && P.settings && P.settings.templates) || []).forEach(t => (t.rows || []).forEach(r => Array.isArray(r) ? (r[2] === "岸" && (r[2] = "岩")) : fix(r)));
 }
+/* 旧写真区分（近景・遠景・路線方向、必須）→「状況写真」（任意）1区分へ。どれか撮っていれば状況写真あり */
+function oldPhotoCats(){ return ["近景（測点）","遠景（L方向）","遠景（R方向）","路線方向（起点側）","路線方向（終点側）"]; }
+function photoMig(P){ const OLD_PHOTO_CATS = oldPhotoCats();
+  Object.values((P && P.photos) || {}).forEach(ph => { if (!ph) return;
+    if (OLD_PHOTO_CATS.some(k => ph[k])) ph["状況写真"] = true;
+    OLD_PHOTO_CATS.forEach(k => delete ph[k]); });
+}
 function migrate(){
   renameSym(S);
+  const pc = S.settings.photoCats, OLD_PHOTO_CATS = oldPhotoCats();
+  if (!Array.isArray(pc) || (pc.length === OLD_PHOTO_CATS.length && pc.every((c, i) => c.name === OLD_PHOTO_CATS[i]))) {
+    S.settings.photoCats = [{name:"状況写真", req:false}]; photoMig(S); }
   S.water ||= {}; S.routes ||= {}; S.lib ||= {points:[], parcels:[]}; S.meta ||= {}; S.layers ||= {};
   if (S.settings.refDefault == null) S.settings.refDefault = "";
   if (!Array.isArray(S.settings.symdefs)) S.settings.symdefs = JSON.parse(JSON.stringify(DEFAULT_SYMDEFS));
@@ -742,7 +753,7 @@ function analyze(p){
       d += dn; h += hn; reach = Math.max(reach, Math.abs(d));
       verts.push({x:(side==="L"?-1:1)*d, h, side, no, sym:r.sym, code:r.code, kl:!!r.kl, d:dn, cd:d, ch:h});
     });
-    if (lastFilled - 1 !== count) errs.push(`${jp} 途中に空行があります`);
+    if (count && lastFilled - 1 !== count) errs.push(`${jp} 途中に空行があります`);
     if (!count) errs.push(`${jp}の横断がありません`);
     else if (reach < S.settings.needLen) errs.push(`${jp}の延長不足（${f2(reach)}m／必要${f2(S.settings.needLen)}m）`);
     sides[side] = {verts, reach, count};
@@ -1702,24 +1713,37 @@ $("selUndo").addEventListener("click", () => {
 /* ---------- チェックタブ ---------- */
 function renderCheck(){
   let ok = 0;
+  // 事前に登録していない測点（担当班なし）で、何も入力されていないもの（最初から入っているNO.0など）は書かない
+  const shown = S.points.filter(p => (p.team || "") !== "" || hasData(S, p.id));
+  const hid = S.points.filter(p => !shown.includes(p));
+  const teams = [...new Set([DEV.team, ...S.points.map(p => p.team), ...Object.values(S.meta || {}).map(m => m && m.team)].filter(Boolean))];
   let h = `<tr><th>点番</th><th>路線</th><th>担当班</th><th>入力した班</th><th>更新</th><th>左点数</th><th>左延長</th><th>右点数</th><th>右延長</th><th>写真</th><th>判定</th><th>不足・確認</th></tr>`;
-  S.points.forEach(p => {
+  shown.forEach(p => {
     const A = analyze(p), done = !A.errs.length; if (done) ok++;
     const ph = S.photos[p.id] || {}, nph = S.settings.photoCats.filter(c => c.name && ph[c.name]).length;
     const m = S.meta[p.id];
     h += `<tr class="click" data-id="${esc(p.id)}"><td><b>${esc(p.id)}</b></td><td>${esc(p.route||"")}</td>
-      <td>${esc(p.team||"")}</td><td>${m ? esc([m.team, m.by].filter(Boolean).join("・")) : ""}</td>
-      <td>${m ? new Date(m.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}) : ""}</td>
+      <td><input class="ckin" data-team="${esc(p.id)}" value="${esc(p.team||"")}" list="teamList" placeholder="担当班" aria-label="${esc(p.id)} 担当班"></td>
+      <td><input class="ckin" data-mteam="${esc(p.id)}" value="${esc(m && m.team || "")}" list="teamList" placeholder="入力した班" aria-label="${esc(p.id)} 入力した班">${m && m.by ? `<br><small>測定者：${esc(m.by)}</small>` : ""}</td>
+      <td>${m && m.t ? new Date(m.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}) : ""}</td>
       <td>${A.sides.L.count}</td><td>${f2(A.sides.L.reach)}</td><td>${A.sides.R.count}</td><td>${f2(A.sides.R.reach)}</td>
       <td>${nph}/${S.settings.photoCats.filter(c=>c.name).length}</td>
       <td><span class="badge ${done?"ok":"ng"}">${done?"完了":"未完了"}</span></td>
       <td style="white-space:normal;min-width:16rem">${esc([...A.errs, ...A.warns.map(w=>w+"（確認）")].join(" ／ "))}</td></tr>`;
   });
-  $("ckTable").innerHTML = h;
-  $("sum").innerHTML = `<span>測点 <b>${S.points.length}</b></span><span>完了 <b>${ok}</b></span><span>未完了 <b>${S.points.length-ok}</b></span>`;
-  $("ckTable").querySelectorAll("tr.click").forEach(tr => tr.addEventListener("click", () => {
+  $("ckTable").innerHTML = h + `<datalist id="teamList">${teams.map(t => `<option value="${esc(t)}">`).join("")}</datalist>`;
+  $("sum").innerHTML = `<span>測点 <b>${shown.length}</b></span><span>完了 <b>${ok}</b></span><span>未完了 <b>${shown.length-ok}</b></span>`
+    + (hid.length ? `<span class="hint" style="margin:0">未登録・未入力のため表示しない測点：${hid.map(p => esc(p.id)).join("、")}</span>` : "");
+  $("ckTable").querySelectorAll("tr.click").forEach(tr => tr.addEventListener("click", e => {
+    if (e.target.closest("input")) return;
     S.current = tr.dataset.id; focus = null; save(); showTab("input");
   }));
+  $("ckTable").querySelectorAll("input[data-team]").forEach(el => el.addEventListener("change", () => {
+    const p = S.points.find(o => o.id === el.dataset.team); if (!p) return;
+    p.team = el.value.trim(); save(); renderCheck(); }));
+  $("ckTable").querySelectorAll("input[data-mteam]").forEach(el => el.addEventListener("change", () => {
+    const id = el.dataset.mteam, m = (S.meta[id] ||= {team:"", by:"", t:""});
+    m.team = el.value.trim(); save(); renderCheck(); }));   // 更新日時（統合でどちらを採るかの基準）は変えない
   renderVoid();
 }
 /* 吸い出し（空洞）の集計：路線ごと、平均断面法 */
@@ -1843,10 +1867,11 @@ const safeName = s => String(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_");
 const withSlot = () => Object.assign({}, S, {slot:SLOT});                 // 書き出すJSONに枠名を入れる（統合時の取り違え防止）
 $("expJson").addEventListener("click", () => { S.exported = {team:DEV.team || "", by:DEV.person || "", t:new Date().toISOString()};
   saveFile(`ポール横断_${SLOT ? safeName(SLOT) + "_" : ""}${safeName(DEV.team || "班未設定")}_${stamp()}.json`, JSON.stringify(withSlot(), null, 1)); });
-const hasData = (P, id) => { const c = P.cross && P.cross[id]; const ph = P.photos && P.photos[id];
-  return !!((c && ["L","R"].some(k => (c[k]||[]).some(r => norm(r.d) !== "" || norm(r.h) !== ""))) || (ph && Object.values(ph).some(Boolean)) || (P.water && norm(P.water[id]||"") !== "") || layerHas(P.layers && P.layers[id])); };
+function hasData(P, id){ const c = P.cross && P.cross[id]; const ph = P.photos && P.photos[id];
+  return !!((c && ["L","R"].some(k => (c[k]||[]).some(r => norm(r.d) !== "" || norm(r.h) !== ""))) || (ph && Object.values(ph).some(Boolean)) || (P.water && norm(P.water[id]||"") !== "") || layerHas(P.layers && P.layers[id])); }
 function mergeProject(P){
   renameSym(P);
+  if (S.settings.photoCats.some(c => c.name === "状況写真")) photoMig(P);   // 旧版の班のJSONも状況写真にそろえる
   const res = {added:0, updated:0, kept:0, conflicts:[]};
   P.meta ||= {}; P.cross ||= {}; P.photos ||= {}; P.water ||= {}; P.layers ||= {};
   (P.lib?.points || []).forEach(q => { if (!S.lib.points.some(o => o.id === q.id)) S.lib.points.push(q); });
@@ -1870,7 +1895,7 @@ function mergeProject(P){
     if (!hasData(S, q.id)) { copyData(q.id); res.updated++; return; }
     if (JSON.stringify(S.cross[q.id]) === JSON.stringify(P.cross[q.id]) && JSON.stringify(S.photos[q.id]||{}) === JSON.stringify(P.photos[q.id]||{})
       && JSON.stringify(S.layers[q.id] ? fixLayer(S.layers[q.id]) : null) === JSON.stringify(P.layers[q.id] ? fixLayer(JSON.parse(JSON.stringify(P.layers[q.id]))) : null)) return;
-    const who = m => m ? `${m.team || "班未設定"}${m.by ? "・" + m.by : ""} ${new Date(m.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}` : "記録なし";
+    const who = m => m ? `${m.team || "班未設定"}${m.by ? "・" + m.by : ""} ${!m.t ? "" : new Date(m.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}` : "記録なし";
     if (im && (!lm || im.t > lm.t)) { res.conflicts.push(`${q.id}：${who(im)} の入力を採用（${who(lm)} を置き換え）`); copyData(q.id); res.updated++; }
     else { res.conflicts.push(`${q.id}：${who(lm)} の入力を維持（${who(im)} は古いため不採用）`); res.kept++; }
   });
