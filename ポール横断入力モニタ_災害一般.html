@@ -288,7 +288,7 @@ td select.base{min-width:5.2rem}
     <div class="btns">
       <button class="btn" id="addPt">点を追加</button>
       <button class="btn" id="seqOpen">測点を連続作成</button>
-      <button class="btn" id="gpsAdd" hidden>📍 現在地で任意地点を追加（練習）</button>
+      <button class="btn" id="gpsAdd" hidden>📍 現在地で任意地点を追加</button>
       <label class="btn">SIMA・CSVを読み込む<input type="file" id="ptFile" accept=".sim,.csv,.txt" hidden></label>
     </div>
     <div class="field" id="seqBox" hidden style="flex-wrap:wrap;background:var(--bg);padding:.5rem;border-radius:6px">
@@ -325,7 +325,7 @@ td select.base{min-width:5.2rem}
     <label><input type="checkbox" id="selMode">点を選んで路線に追加</label>
     <label>路線名 <input type="text" id="selRoute" value="画地1"></label>
     <button class="btn" id="selUndo">最後の点を外す</button>
-    <button class="btn" id="gpsAdd2" hidden>📍 現在地で任意地点を追加（練習）</button>
+    <button class="btn" id="gpsAdd2" hidden>📍 現在地で任意地点を追加</button>
     <span id="planInfo" class="route"></span>
   </div>
   <div class="plan"><svg id="planSvg" viewBox="0 0 800 600" aria-label="横断配置図"></svg></div>
@@ -2003,7 +2003,7 @@ const curTab = () => { const s = [...document.querySelectorAll("main > section")
 function renderSlotUi(){
   const chip = $("slotChip");
   chip.hidden = !SLOT; chip.textContent = SLOT ? "枠：" + SLOT : ""; chip.title = SLOT ? "現在の枠：" + SLOT : "";
-  $("practiceBand").hidden = !IS_PRACTICE;
+  $("practiceBand").hidden = true;   // 練習枠でも本番と同じ見た目にする（黄色の帯は出さない）
   document.body.classList.toggle("has-slot", !!SLOT);
   ["gpsAdd","gpsAdd2"].forEach(id => { $(id).hidden = !IS_PRACTICE; });
   document.title = SLOT ? `ポール横断 入力モニタ（${SLOT}）` : "ポール横断 入力モニタ（災害・一般測量）";
