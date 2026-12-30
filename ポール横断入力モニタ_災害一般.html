@@ -285,10 +285,21 @@ td select.base{min-width:5.2rem}
       <button class="btn primary" id="staAdd">追加</button>
       <span class="hint" style="margin:0;width:100%">20mごとの杭（NO.0、NO.1…）＋端数で名前を付けます（5.7→NO.0+5.7、25.7→NO.1+5.7）。点番は表でいつでも書き換えられます。</span>
     </div>
+    <details class="field" style="display:block;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:.4rem .6rem">
+      <summary><b>工区・担当班を範囲で変更</b>（現場判断の工区替え）</summary>
+      <div class="field" style="flex-wrap:wrap;margin-top:.4rem">
+        <label>路線 <select id="bkRoute"></select></label>
+        <label><select id="bkFrom"></select> から</label><label><select id="bkTo"></select> まで</label>
+        <label>新しい路線名（工区） <input id="bkNewRoute" class="w" style="width:7rem" placeholder="変えない"></label>
+        <label>担当班 <input id="bkTeam" style="width:6rem" placeholder="変えない"></label>
+        <button class="btn primary" id="bkGo">変更</button>
+      </div>
+      <p class="hint" style="margin:0">変更した日時を記録します。他の班のデータを統合するときは、工区・担当班は新しく変えた方を採用します。</p>
+    </details>
     <div class="btns">
       <button class="btn" id="addPt">点を追加</button>
       <button class="btn" id="seqOpen">測点を連続作成</button>
-      <button class="btn" id="gpsAdd" hidden>📍 現在地で任意地点を追加</button>
+      <button class="btn" id="gpsAdd" hidden>📍 現在地で任意横断を追加</button>
       <label class="btn">SIMA・CSVを読み込む<input type="file" id="ptFile" accept=".sim,.csv,.txt" hidden></label>
     </div>
     <div class="field" id="seqBox" hidden style="flex-wrap:wrap;background:var(--bg);padding:.5rem;border-radius:6px">
@@ -325,7 +336,7 @@ td select.base{min-width:5.2rem}
     <label><input type="checkbox" id="selMode">点を選んで路線に追加</label>
     <label>路線名 <input type="text" id="selRoute" value="画地1"></label>
     <button class="btn" id="selUndo">最後の点を外す</button>
-    <button class="btn" id="gpsAdd2" hidden>📍 現在地で任意地点を追加</button>
+    <button class="btn" id="gpsAdd2" hidden>📍 現在地で任意横断を追加</button>
     <span id="planInfo" class="route"></span>
   </div>
   <div class="plan"><svg id="planSvg" viewBox="0 0 800 600" aria-label="横断配置図"></svg></div>
@@ -485,7 +496,9 @@ td select.base{min-width:5.2rem}
 const BASEKEY = "pole-oudan-saigai-v1";            // 公共用地確定版（pole-oudan-v1）とは別の保存先
 /* 枠（スロット）：?p=<枠名>。枠ごとに保存キーを分ける。?p= が無いときは従来のキーのまま */
 const SLOT = (() => { try { const v = new URLSearchParams(location.search).get("p");
-  return v == null ? "" : v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60); } catch(e) { return ""; } })();
+  if (v == null) return "";
+  const d = new Date(), ymd = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`;
+  return v.replace(/@date|＠日付|@日付/g, ymd).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60); } catch(e) { return ""; } })();   // @date＝その日の日付（日ごとに別の枠）
 const KEY = SLOT ? BASEKEY + "::" + SLOT : BASEKEY;
 const QRKEY = "pole-saigai-qr-parts::" + SLOT;             // QR（複数枚）の読み取り済み分。枠ごとに保存
 const IS_PRACTICE = SLOT.startsWith("練習");
@@ -652,10 +665,33 @@ const f2 = n => (Math.round(n*100)/100).toFixed(2);
 const sgn = n => (n > 0 ? "+" : "") + f2(n);
 
 /* ---------- 方位 ---------- */
+/* 座標のない測点：同じ路線の前後の座標がある測点の間に、追加距離で按分した座標を使う（保存はしない） */
+let EFF = {};
+function effXY(){
+  const eff = {}, byR = {};
+  S.points.forEach(p => { if (num(p.x) != null && num(p.y) != null) eff[p.id] = {x:num(p.x), y:num(p.y), src:"reg"};
+    if (p.route) (byR[p.route] ||= []).push(p); });
+  Object.values(byR).forEach(arr => {
+    const w = arr.filter(p => num(p.sta) != null).sort((a, b) => num(a.sta) - num(b.sta));
+    w.forEach((p, i) => {
+      if (eff[p.id]) return;
+      let a = null, b = null;
+      for (let j = i-1; j >= 0; j--) if (eff[w[j].id] && eff[w[j].id].src === "reg") { a = w[j]; break; }
+      for (let j = i+1; j < w.length; j++) if (eff[w[j].id] && eff[w[j].id].src === "reg") { b = w[j]; break; }
+      if (a && b && num(b.sta) > num(a.sta)) {
+        const t = (num(p.sta) - num(a.sta)) / (num(b.sta) - num(a.sta)), A = eff[a.id], B = eff[b.id];
+        eff[p.id] = {x:A.x + t*(B.x - A.x), y:A.y + t*(B.y - A.y), src:"interp", from:[a.id, b.id]};
+      }
+    });
+  });
+  return eff;
+}
+const ex = p => EFF[p.id] ? EFF[p.id].x : num(p.x), ey = p => EFF[p.id] ? EFF[p.id].y : num(p.y);
 function routeInfo(){
+  EFF = effXY();
   const by = {};
-  S.points.forEach(p => { if (p.route && p.order != null && p.order !== "" && num(p.x) != null && num(p.y) != null)
-    (by[p.route] ||= []).push(p); });
+  S.points.forEach(p => { if (p.route && p.order != null && p.order !== "" && EFF[p.id])
+    (by[p.route] ||= []).push({id:p.id, route:p.route, order:p.order, x:EFF[p.id].x, y:EFF[p.id].y, interp:EFF[p.id].src === "interp"}); });
   const info = {};
   for (const [r, arr] of Object.entries(by)) {
     arr.sort((a, b) => Number(a.order) - Number(b.order));
@@ -699,7 +735,9 @@ function directions(){
   return out;
 }
 const dir16 = az => DIR16[Math.round(az/22.5) % 16];
-function standText(d){
+function standText(d, p){
+  if (p && (p.kind === "任意" || p.route === "任意横断") && !(d && (d.prev || d.next)))
+    return p.note ? `単独の横断：メモの決まり（${p.note}）で立ち、左手＝L／右手＝R` : "単独の横断：向きの決まり（例：下流を向いて左手＝L）を下のメモ欄に書いてから測ってください";
   if (!d || d.az == null) return "測点が増える方向（次点側）を向いて立ち、左手＝L／右手＝R。方位は前後の点の位置（座標かGPS）がそろうと表示されます";
   const face = d.next ? `次点 ${d.next} の方を向き` : `前点 ${d.prev} を背にし`;
   return `${face}、左手＝L／右手＝R。横断は前点・次点の角の二等分線上`;
@@ -715,10 +753,19 @@ function staName(sta, pre){
   const v = Math.round(sta * 1000) / 1000, n = Math.floor(v / P + 1e-9), r = Math.round((v - n * P) * 1000) / 1000;
   return r < 0.005 ? `${px}${n}` : `${px}${n}+${String(Math.round(r * 100) / 100)}`;
 }
+/* 測点名（NO.12+5.7 など）から追加距離を読む。頭文字は設定の頭文字か NO./No./No */
+function staFromName(id){
+  const P = Number(S.settings.staPitch) || 20, pre = (S.settings.staPre ?? "NO.").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`^(?:${pre}|NO\\.?|No\\.?|ＮＯ．?)\\s*(\\d+)(?:\\s*[+＋]\\s*(\\d+(?:\\.\\d+)?))?$`, "i").exec(String(id || "").trim());
+  return m ? Math.round((Number(m[1]) * P + (m[2] ? Number(m[2]) : 0)) * 1000) / 1000 : null;
+}
+function fillSta(p){ if (num(p.sta) == null) { const v = staFromName(p.id); if (v != null) p.sta = v; } return p; }
 function reorderRoute(route){                                  // 追加距離の順に順序を振り直す
-  const arr = S.points.filter(p => p.route === route && num(p.sta) != null);
-  if (arr.length !== S.points.filter(p => p.route === route).length) return;
-  arr.sort((a, b) => num(a.sta) - num(b.sta)).forEach((p, i) => p.order = i + 1);
+  const all = S.points.filter(p => p.route === route);
+  if (!all.some(p => num(p.sta) != null)) return;                    // 追加距離が1つもない路線（画地など）は触らない
+  const arr = [...all.filter(p => num(p.sta) != null).sort((a, b) => num(a.sta) - num(b.sta)),
+               ...all.filter(p => num(p.sta) == null).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))];   // 追加距離のない点は最後に
+  arr.forEach((p, i) => p.order = i + 1);
   const slots = []; S.points.forEach((p, i) => { if (p.route === route) slots.push(i); });     // 一覧・◀▶の並びも追加距離の順に
   slots.forEach((idx, k) => { S.points[idx] = arr[k]; });
 }
@@ -1164,7 +1211,7 @@ function renderInput(){
   sel.value = p.id;
   $("route").textContent = [p.route, p.kind].filter(Boolean).join("・");
   const dirs = directions(), d = dirs[p.id];
-  $("stand").innerHTML = `<span class="chip" style="background:var(--errbg);color:var(--bp)">基準位置：${refOf(p) ? esc(refOf(p)) : "未設定（測点タブで入力）"}</span><strong>${esc(standText(d))}</strong>` + (d && d.angle != null ? `<span>${esc(angleText(d))}</span>` : "") + (d && d.az != null ?
+  $("stand").innerHTML = `<span class="chip" style="background:var(--errbg);color:var(--bp)">基準位置：${refOf(p) ? esc(refOf(p)) : "未設定（測点タブで入力）"}</span><strong>${esc(standText(d, p))}</strong>` + (d && d.angle != null ? `<span>${esc(angleText(d))}</span>` : "") + (d && d.az != null ?
     `<span class="chip L">L ${dir16(d.azL)} ${d.azL.toFixed(1)}°</span><span class="chip R">R ${dir16(d.azR)} ${d.azR.toFixed(1)}°</span>` : "");
   $("bL").textContent = d && d.az != null ? `${dir16(d.azL)}（${d.azL.toFixed(1)}°）` : "";
   $("bR").textContent = d && d.az != null ? `${dir16(d.azR)}（${d.azR.toFixed(1)}°）` : "";
@@ -1346,12 +1393,16 @@ $("wlFocus").addEventListener("click", () => { const p = curPoint(); if (!p || !
   if (!v) { toast("その行は距離・高さが未入力です"); return; } S.water[p.id] = f2(v.h); $("wl").value = S.water[p.id]; touch(p.id); save(); refresh(); });
 function renderGps(p){
   const g = p.gps, box = $("gpsbar");
-  const src = p.xySrc === "GPS" ? "座標はGPSから（概略）" : (num(p.x) != null ? "座標は登録値" : "座標なし");
+  if (!Object.keys(EFF).length) EFF = effXY();
+  const src = p.xySrc === "GPS" ? "座標はGPSから（概略）" : (num(p.x) != null ? "座標は登録値" : (EFF[p.id] ? `座標は ${EFF[p.id].from.join("〜")} の間を追加距離で按分` : "座標なし"));
   box.innerHTML = `<button type="button" class="btn" id="gpsBtn">📍 現在地を記録</button>` +
     (g ? `<span>GPS ${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}（精度±${Math.round(g.acc)}m・${new Date(g.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}）</span>
        <a href="https://www.google.com/maps?q=${g.lat},${g.lon}" target="_blank" rel="noopener">地図で開く</a>` : `<span>位置は未記録</span>`) +
-    `<span>${src}</span>`;
+    `<span>${src}</span>` +
+    `<label style="display:flex;gap:.4rem;align-items:center;width:100%;margin-top:.3rem">メモ<input id="ptNote" class="w" style="flex:1" value="${esc(p.note || "")}" placeholder="向きの決まり（例：下流を向いて左手＝L）・目印など"></label>`;
   $("gpsBtn").addEventListener("click", () => captureGps(p));
+  $("ptNote").addEventListener("change", e => { p.note = e.target.value.trim(); touch(p.id); save();
+    $("stand").querySelector("strong").textContent = standText(directions()[p.id], p); });
 }
 function captureGps(p){
   if (!navigator.geolocation) { toast("この端末・ブラウザでは位置情報が使えません"); return; }
@@ -1384,7 +1435,7 @@ function renderPoints(){
   S.points.forEach((p, i) => {
     const d = dirs[p.id] || {};
     h += `<tr>${PCOLS.map(c => `<td><input data-i="${i}" data-k="${c[0]}" value="${esc(p[c[0]] ?? "")}" ${NUMK.includes(c[0])?'inputmode="decimal"':""}></td>`).join("")}
-      <td class="c">${p.xySrc === "GPS" ? "GPS" : (num(p.x) != null ? "登録" : "なし")}</td>
+      <td class="c">${p.xySrc === "GPS" ? "GPS" : (num(p.x) != null ? "登録" : (EFF[p.id] ? "按分" : "なし"))}</td>
       <td class="c">${esc(d.prev||"－")}</td><td class="c">${esc(d.next||"－")}</td>
       <td class="c">${d.az!=null?dir16(d.azL)+" "+d.azL.toFixed(1)+"°":"要確認"}</td>
       <td class="c">${d.az!=null?dir16(d.azR)+" "+d.azR.toFixed(1)+"°":"要確認"}</td>
@@ -1402,17 +1453,44 @@ function renderPoints(){
       if (S.water[p.id] != null) { S.water[nv] = S.water[p.id]; delete S.water[p.id]; }
       if (S.meta[p.id]) { S.meta[nv] = S.meta[p.id]; delete S.meta[p.id]; }
       if (S.current === p.id) S.current = nv;
-      p.id = nv;
-    } else { p[k] = NUMK.includes(k) ? (num(el.value) ?? null) : el.value.trim(); if (k === "x" || k === "y") p.xySrc = ""; }
+      p.id = nv; fillSta(p); if (p.route) reorderRoute(p.route);
+    } else { p[k] = NUMK.includes(k) ? (num(el.value) ?? null) : el.value.trim(); if (k === "x" || k === "y") p.xySrc = "";
+      if (k === "route" || k === "team") p.attrT = new Date().toISOString();                    // 工区・班の変更日時（統合で新しい方を採用）
+      if (k === "sta" || k === "route") reorderRoute(p.route); }
     save(); renderPoints();
   }));
-  renderRoutes();
+  renderRoutes(); renderBulk();
   T.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
     const p = S.points[b.dataset.del];
     if (!confirm(`${p.id} を削除します。横断データも消えます。`)) return;
     S.points.splice(b.dataset.del, 1); delete S.cross[p.id]; delete S.layers[p.id]; delete S.photos[p.id]; save(); renderPoints();
   }));
 }
+function renderBulk(){
+  const rs = [...new Set(S.points.map(p => p.route).filter(Boolean))], cur = $("bkRoute").value;
+  $("bkRoute").innerHTML = rs.map(r => `<option ${r === cur ? "selected" : ""}>${esc(r)}</option>`).join("");
+  const r = $("bkRoute").value, pts = S.points.filter(p => p.route === r).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  const o = pts.map(p => `<option value="${esc(p.id)}">${esc(p.id)}</option>`).join("");
+  const f = $("bkFrom").value, t = $("bkTo").value;
+  $("bkFrom").innerHTML = o; $("bkTo").innerHTML = o;
+  if (pts.some(p => p.id === f)) $("bkFrom").value = f;
+  if (pts.some(p => p.id === t)) $("bkTo").value = t; else if (pts.length) $("bkTo").value = pts[pts.length-1].id;
+}
+$("bkRoute").addEventListener("change", renderBulk);
+$("bkGo").addEventListener("click", () => {
+  const r = $("bkRoute").value, nr = $("bkNewRoute").value.trim(), nt = $("bkTeam").value.trim();
+  if (!r) { toast("路線がありません"); return; }
+  if (!nr && !nt) { toast("新しい路線名（工区）か担当班を入れてください"); return; }
+  const pts = S.points.filter(p => p.route === r).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  let i0 = pts.findIndex(p => p.id === $("bkFrom").value), i1 = pts.findIndex(p => p.id === $("bkTo").value);
+  if (i0 < 0 || i1 < 0) { toast("範囲を選んでください"); return; }
+  if (i0 > i1) [i0, i1] = [i1, i0];
+  const sel = pts.slice(i0, i1 + 1), t = new Date().toISOString();
+  if (!confirm(`${sel[0].id}〜${sel[sel.length-1].id}（${sel.length}点）を` + (nr ? `「${nr}」へ` : "") + (nt ? `担当「${nt}」に` : "") + "変更します。")) return;
+  sel.forEach(p => { if (nr) p.route = nr; if (nt) p.team = nt; p.attrT = t; });
+  if (nr) { S.routes[nr] ||= {closed:false}; reorderRoute(nr); reorderRoute(r); }
+  $("bkNewRoute").value = ""; $("bkTeam").value = ""; save(); renderPoints(); toast(`${sel.length}点を変更しました`);
+});
 $("seqOpen").addEventListener("click", () => { $("seqBox").hidden = !$("seqBox").hidden; $("seqTeam").value ||= DEV.team || ""; });
 $("seqMake").addEventListener("click", () => {
   const pre = $("seqPre").value, st = num($("seqStart").value) ?? 0, cnt = Math.min(200, num($("seqCount").value) || 0);
@@ -1474,6 +1552,7 @@ $("ptFile").addEventListener("change", async e => {
   parsePointRows(lines).forEach(p => {
     if (p.id && !S.points.some(q => q.id === p.id)) { S.points.push(p); added++; }
   });
+  [...new Set(S.points.map(p => p.route).filter(Boolean))].forEach(reorderRoute);
   e.target.value = ""; save(); renderPoints(); toast(`${added}点を追加しました`);
 });
 /* 測点CSV（点番,路線名,種別,順序,X,Y,標高）の行 → 点。SIMA・CSV読み込みとQR読み込みで共通 */
@@ -1481,7 +1560,8 @@ function parsePointRows(lines){
   const out = [];
   lines.forEach(c => {
     if (c.length >= 6 && num(c[4]) != null && !Number.isNaN(num(c[4])))
-      out.push({id:c[0], route:c[1]||"", kind:c[2]||"", order:num(c[3]), x:num(c[4]), y:num(c[5]), h:c[6]?num(c[6]):null});
+      out.push(fillSta({id:c[0], route:c[1]||"", kind:c[2]||"", order:num(c[3]), x:num(c[4]), y:num(c[5]), h:c[6]?num(c[6]):null,
+        sta:c[7] && num(c[7]) != null && !Number.isNaN(num(c[7])) ? num(c[7]) : null}));
   });
   return out;
 }
@@ -1599,7 +1679,8 @@ $("rmClose").addEventListener("click", () => $("rowMenu").close());
 const PV = {cx:0, cy:0, k:1, fitted:false};
 const pointers = new Map(); let dragMoved = false, pinchD = 0;
 function planPoints(){
-  const act = S.points.filter(p => num(p.x) != null && num(p.y) != null).map(p => ({id:p.id, x:num(p.x), y:num(p.y), act:true, p}));
+  if (!Object.keys(EFF).length) EFF = effXY();
+  const act = S.points.filter(p => EFF[p.id] || (num(p.x) != null && num(p.y) != null)).map(p => ({id:p.id, x:ex(p), y:ey(p), act:true, p, interp:!!(EFF[p.id] && EFF[p.id].src === "interp")}));
   const ids = new Set(act.map(q => q.id));
   const lib = S.lib.points.filter(q => !ids.has(q.id)).map(q => ({id:q.id, x:q.x, y:q.y, act:false, q}));
   return [...lib, ...act];
@@ -1643,9 +1724,9 @@ function renderPlan(){
     const A = analyze(p);
     for (const side of ["L","R"]) {
       const len = Math.max(A.sides[side].reach, S.settings.needLen), az = (side === "L" ? d.azL : d.azR) * Math.PI/180;
-      const e = num(p.y) + len*Math.sin(az), n = num(p.x) + len*Math.cos(az);
+      const e = ey(p) + len*Math.sin(az), n = ex(p) + len*Math.cos(az);
       const done = A.sides[side].count > 0;
-      out.push(`<line x1="${sx(num(p.y))}" y1="${sy(num(p.x))}" x2="${sx(e)}" y2="${sy(n)}" stroke="${col(side==="L"?"--L":"--R")}" stroke-width="${done?3:1.6}" ${done?"":'stroke-dasharray="5 4"'}/>`);
+      out.push(`<line x1="${sx(ey(p))}" y1="${sy(ex(p))}" x2="${sx(e)}" y2="${sy(n)}" stroke="${col(side==="L"?"--L":"--R")}" stroke-width="${done?3:1.6}" ${done?"":'stroke-dasharray="5 4"'}/>`);
       out.push(`<text x="${sx(e)}" y="${sy(n)}" font-size="12" font-weight="700" text-anchor="middle" dy="4" fill="${col(side==="L"?"--L":"--R")}">${side}</text>`);
     }
   });
@@ -1656,7 +1737,7 @@ function renderPlan(){
     if (q.act) {
       nAct++; const ok = !analyze(q.p).errs.length; if (ok) nOk++;
       out.push(`<circle cx="${X}" cy="${Y}" r="7" fill="${col(ok?"--ok":"--err")}" stroke="${col("--surface")}" stroke-width="2"/>`);
-      out.push(`<text x="${X+9}" y="${Y-8}" font-size="13" font-weight="700" fill="${col("--ink")}">${esc(q.id)}${q.p.xySrc === "GPS" ? "（GPS）" : ""}</text>`);
+      out.push(`<text x="${X+9}" y="${Y-8}" font-size="13" font-weight="700" fill="${col("--ink")}">${esc(q.id)}${q.p.xySrc === "GPS" ? "（GPS）" : (q.interp ? "（按分）" : "")}</text>`);
     } else {
       out.push(`<circle cx="${X}" cy="${Y}" r="4.5" fill="${col("--line")}" stroke="${col("--sub")}" stroke-width="1"/>`);
       if (PV.k > 1.2) out.push(`<text x="${X+6}" y="${Y-5}" font-size="10.5" fill="${col("--sub")}">${esc(q.id)}</text>`);
@@ -1894,7 +1975,10 @@ function mergeProject(P){
   (P.points || []).forEach(q => {
     let p = S.points.find(o => o.id === q.id);
     if (!p) { S.points.push(JSON.parse(JSON.stringify(q))); copyData(q.id); res.added++; return; }
-    ["route","kind","order","sta","team","h"].forEach(k => { if ((p[k] == null || p[k] === "") && q[k] != null && q[k] !== "") p[k] = q[k]; });
+    ["route","kind","order","sta","team","h","note"].forEach(k => { if ((p[k] == null || p[k] === "") && q[k] != null && q[k] !== "") p[k] = q[k]; });
+    if (q.attrT && (!p.attrT || q.attrT > p.attrT)) {                     // 工区替え：新しく変えた方を採用
+      if (p.route !== q.route || p.team !== q.team) res.conflicts.push(`${q.id}：工区・担当班を「${q.route || "－"}・${q.team || "－"}」に変更（${p.route || "－"}・${p.team || "－"} から）`);
+      p.route = q.route; p.team = q.team; p.attrT = q.attrT; if (q.route) S.routes[q.route] ||= {closed:false}; }
     if ((num(p.x) == null || p.xySrc === "GPS") && num(q.x) != null && q.xySrc !== "GPS") { p.x = q.x; p.y = q.y; p.xySrc = ""; }
     else if (num(p.x) == null && num(q.x) != null) { p.x = q.x; p.y = q.y; p.xySrc = q.xySrc; }
     if (q.gps && (!p.gps || q.gps.t > p.gps.t)) p.gps = q.gps;
@@ -1934,7 +2018,7 @@ $("mergeJson").addEventListener("change", async e => {
   }
   e.target.value = ""; PV.fitted = false; save(); showTab("check");
   alert(`統合しました：${files.length - bad.length}ファイル\n新しい点 ${tot.added}・取り込んだ入力 ${tot.updated}・維持 ${tot.kept}` +
-    (tot.conflicts.length ? `\n\n同じ点を複数の班が入力していたもの：\n${tot.conflicts.join("\n")}` : "") +
+    (tot.conflicts.length ? `\n\n確認してほしいもの（同じ点の重複入力・工区替え）：\n${tot.conflicts.join("\n")}` : "") +
     (bad.length ? `\n\n読めなかったファイル：${bad.join("、")}` : ""));
 });
 $("expCsv").addEventListener("click", () => {
@@ -2005,7 +2089,7 @@ function renderSlotUi(){
   chip.hidden = !SLOT; chip.textContent = SLOT ? "枠：" + SLOT : ""; chip.title = SLOT ? "現在の枠：" + SLOT : "";
   $("practiceBand").hidden = true;   // 練習枠でも本番と同じ見た目にする（黄色の帯は出さない）
   document.body.classList.toggle("has-slot", !!SLOT);
-  ["gpsAdd","gpsAdd2"].forEach(id => { $(id).hidden = !IS_PRACTICE; });
+  ["gpsAdd","gpsAdd2"].forEach(id => { $(id).hidden = false; });          // 任意横断は本番でも使う
   document.title = SLOT ? `ポール横断 入力モニタ（${SLOT}）` : "ポール横断 入力モニタ（災害・一般測量）";
   fitHeader();
 }
@@ -2093,6 +2177,7 @@ function upsertPoints(rows){
     if (Number.isFinite(r.order)) p.order = r.order;
     if (Number.isFinite(r.x) && Number.isFinite(r.y)) { p.x = r.x; p.y = r.y; p.xySrc = ""; }
     if (Number.isFinite(r.h)) p.h = r.h;
+    if (num(p.sta) == null && num(r.sta) != null) p.sta = r.sta;
     const geo1 = [p.route, p.order, p.x, p.y].join("|"), all1 = geo1 + "|" + [p.kind, p.h].join("|");
     if (all1 === all0) res.same++;
     else { res.updated++; if (geo1 !== geo0 && hasData(S, p.id)) res.risky++; }       // 入力済みの横断・写真・メモには触れない
@@ -2157,14 +2242,15 @@ function addGpsPoint(){
   toast("現在地を取得しています…");
   navigator.geolocation.getCurrentPosition(pos => {
     const c = pos.coords, [X, Y] = ll2xy(c.latitude, c.longitude, S.settings.zone);
-    let k = 0; S.points.forEach(p => { const m = /^P-(\d+)$/.exec(p.id); if (m) k = Math.max(k, Number(m[1])); });
-    const id = "P-" + String(k + 1).padStart(3, "0"), route = "任意地点";
+    let k = 0; S.points.forEach(p => { const m = /^(?:P|任意)-(\d+)$/.exec(p.id); if (m) k = Math.max(k, Number(m[1])); });
+    const id = "任意-" + String(k + 1).padStart(3, "0"), route = "任意横断";
     const ord = S.points.filter(p => p.route === route).reduce((m, p) => Math.max(m, Number(p.order) || 0), 0) + 1;
     S.points.push({id, route, kind:"任意", order:ord, team:DEV.team || "", x:Math.round(X*1000)/1000, y:Math.round(Y*1000)/1000, h:null,
       xySrc:"GPS", gps:{lat:c.latitude, lon:c.longitude, acc:c.accuracy, t:new Date().toISOString()}});
     S.routes[route] ||= {closed:false};
-    S.current = id; focus = null; PV.fitted = false; saveNow(); showTab(curTab());
-    toast(`${id} を現在地で追加しました（精度±${Math.round(c.accuracy)}m）`);
+    S.current = id; focus = null; PV.fitted = false; saveNow(); showTab("input");
+    toast(`${id} を現在地で追加しました（精度±${Math.round(c.accuracy)}m）。メモ欄に向きの決まりを書いてください`);
+    setTimeout(() => { const m = $("ptNote"); if (m) { m.focus(); m.scrollIntoView({block:"center"}); } }, 300);
   }, err => {
     toast(err.code === 1 ? "位置情報の利用が許可されていません。ブラウザの設定で許可してください" : "現在地を取得できませんでした。空の見える場所で再度お試しください");
   }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
