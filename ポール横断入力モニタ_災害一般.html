@@ -778,9 +778,9 @@ const WALLS = ["ブロック積","間知ブロック","石積","コンクリー�
 const LAYER_NAMES = {surface:"表面線", back:"厚み線", remain:"残存地盤線"};
 const blankSub = () => ({b:"", d:"", h:"", code:""});
 function fixLayer(o){
-  o.backMode = o.backMode === "manual" ? "manual" : "auto";
+  o.backMode = ["manual","obs"].includes(o.backMode) ? o.backMode : "auto";
   if (o.hikae == null) o.hikae = ""; if (o.ura == null) o.ura = "";
-  for (const k of ["back","remain"]) { o[k] ||= {};
+  for (const k of ["back","remain","obs"]) { o[k] ||= {};
     for (const sd of ["L","R"]) { const A = o[k][sd] ||= [];              // 既存の行オブジェクトはそのまま使う（入力欄が参照しているため）
       A.forEach((r, i) => { if (!r || typeof r !== "object") A[i] = blankSub(); else for (const f of ["b","d","h","code"]) if (r[f] == null) r[f] = ""; });
       while (A.length < NSUB) A.push(blankSub()); } }
@@ -789,8 +789,8 @@ function fixLayer(o){
 function layersOf(id){ return fixLayer((S.layers ||= {})[id] ||= {}); }
 const subFilled = r => r && ["b","d","h"].some(f => norm(r[f]) !== "");
 function layerHas(o){ if (!o) return false;
-  return o.backMode === "manual" || norm(o.hikae) !== "" || norm(o.ura) !== "" ||
-    ["back","remain"].some(k => ["L","R"].some(sd => ((o[k] || {})[sd] || []).some(subFilled))); }
+  return o.backMode !== "auto" || norm(o.hikae) !== "" || norm(o.ura) !== "" ||
+    ["back","remain","obs"].some(k => ["L","R"].some(sd => ((o[k] || {})[sd] || []).some(subFilled))); }
 function analyze(p){
   const c = crossOf(p.id), errs = [], warns = [], sides = {};
   for (const side of ["L","R"]) {
@@ -819,6 +819,7 @@ function analyze(p){
     for (const side of ["L","R"]) { const jp = side === "L" ? "左" : "右", g = G.sides[side];
       g.remBad.forEach(i => errs.push(`${jp}残存地盤線 NO.${i+1} 基準NOか数値が正しくない`));
       g.manBad.forEach(i => errs.push(`${jp}厚み線 NO.${i+1} 基準NOか数値が正しくない`));
+      g.obsBad.forEach(i => errs.push(`${jp}厚みの観測 NO.${i+1}：基準NO・高さ・厚みを確認（その高さに積み区間がない、厚みが0以下など）`));
       if (g.remain.length === 1) warns.push(`${jp}残存地盤線は2点以上で入力してください`);
       if (g.void && g.void.gap > 0.3) warns.push(`${jp}残存地盤線の端が表面線・控え線から${f2(g.void.gap)}m離れています`);
       if (G.mode === "manual" && g.manual.length && !g.runs.length) warns.push(`${jp}表面線に積み区間（ブロック積など）がないため、手入力の厚み線は空洞の計算に使っていません`);
@@ -1016,6 +1017,35 @@ function layerGeom(p, A){
       else cur = null;
     }
     runs.forEach(r => { r.back = offsetRun(r.segs, hik); r.uraLine = ura > 0 ? offsetRun(r.segs, hik + ura) : null; });
+    /* 観測：高さごとに水平に測った厚み → その点を結んで厚み線（表面と平行でなくてよい） */
+    const obsPts = [], obsBad = new Set();
+    if (o.backMode === "obs") {
+      const faceAt = (r, y) => { let acc = 0;
+        for (const g of r.segs) { const l = Math.hypot(g.Q.x - g.P.x, g.Q.h - g.P.h), lo = Math.min(g.P.h, g.Q.h), hi = Math.max(g.P.h, g.Q.h);
+          if (hi - lo > 1e-9 && y >= lo - 1e-6 && y <= hi + 1e-6) { const t = (y - g.P.h) / (g.Q.h - g.P.h); return {x:g.P.x + t*(g.Q.x - g.P.x), s:acc + t*l, n:g.n}; }
+          acc += l; }
+        return null; };
+      const byRun = new Map();
+      o.obs[side].forEach((row, i) => {
+        if (!subFilled(row)) return;
+        const bn = num(row.b), dh = num(row.h), t = num(row.d);
+        const v = bn != null && !Number.isNaN(bn) ? seq.find(q => q.no === bn) : null;
+        if (!v || Number.isNaN(dh) || t == null || Number.isNaN(t) || t <= 0) { obsBad.add(i); return; }
+        const y = v.h + (dh || 0), vi = seq.indexOf(v);
+        const cand = runs.filter(r => faceAt(r, y)), r = cand.find(q => vi >= q.i0 && vi <= q.i1) || cand[0];
+        if (!r) { obsBad.add(i); return; }
+        const f = faceAt(r, y), sg = Math.sign(f.n.x) || 1, pt = {x:f.x + sg*t, h:y, s:f.s, t, sg, no:i+1, code:row.code || ""};
+        obsPts.push(pt); if (!byRun.has(r)) byRun.set(r, []); byRun.get(r).push(pt);
+      });
+      byRun.forEach((pts, r) => {
+        pts.sort((a, b) => a.s - b.s);
+        const P = r.segs[0].P, Q = r.segs[r.segs.length-1].Q, a = pts[0], b = pts[pts.length-1];
+        r.back = [{x:P.x + a.sg*a.t, h:P.h}, ...pts.map(q => ({x:q.x, h:q.h})), {x:Q.x + b.sg*b.t, h:Q.h}]   // 上下の端は一番近い観測の厚み
+          .filter((q, i, A) => i === 0 || Math.hypot(q.x - A[i-1].x, q.h - A[i-1].h) > 1e-6);
+        r.uraLine = ura > 0 ? r.back.map(q => ({x:q.x + a.sg*ura, h:q.h})) : null;
+        r.observed = true;
+      });
+    }
     const man = subPoints(o.back[side], seq, side), rem = subPoints(o.remain[side], seq, side);
     const manual = o.backMode === "manual" ? man.pts : [];
     const E = [{x:0, h:0}];
@@ -1030,7 +1060,7 @@ function layerGeom(p, A){
       }
     }
     const vd = voidPoly(E, rem.pts);
-    out.sides[side] = {seq, runs, manual, manBad:man.bad, remain:rem.pts, remBad:rem.bad, E, void:vd};
+    out.sides[side] = {seq, runs, manual, manBad:man.bad, remain:rem.pts, remBad:rem.bad, E, void:vd, obs:obsPts, obsBad};
   }
   return out;
 }
@@ -1134,6 +1164,9 @@ function drawSVG(p, A, dirs, focus){
       pl([r.segs[0].P, ...r.back, r.segs[r.segs.length-1].Q], `stroke="${col("--stone")}" stroke-width="1.6" stroke-dasharray="7 4"`);
       if (r.uraLine) pl([r.back[0], ...r.uraLine, r.back[r.back.length-1]], `stroke="${col("--stone")}" stroke-width="1.1" stroke-dasharray="2 3"`);
     });
+    if (showBack) g.obs.forEach(q => { const isF = fL && fL.layer === "back" && fL.side === sd && fL.no === q.no;
+      out.push(`<rect x="${X(q.x)-(isF?6:3.5)}" y="${Y(q.h)-(isF?6:3.5)}" width="${isF?12:7}" height="${isF?12:7}" fill="${col("--stone")}"${isF?` stroke="${col("--focus")}" stroke-width="3"`:""}/>`);
+      out.push(`<text x="${X(q.x)-6}" y="${Y(q.h)+4}" font-size="10" text-anchor="end" fill="${col("--stone")}">${q.t.toFixed(2)}</text>`); });
     if (g.manual.length) {
       pl(g.manual, `stroke="${col("--stone")}" stroke-width="1.8" stroke-dasharray="7 4"`);
       g.manual.forEach(q => { const isF = fL && fL.layer === "back" && fL.side === sd && fL.no === q.no;
@@ -1276,11 +1309,13 @@ function renderLayerBar(p){
   if (LAYER === "back") {
     box.innerHTML = `<div class="field"><label for="bkMode">厚み線の作り方</label><select id="bkMode">
         <option value="auto" ${o.backMode==="auto"?"selected":""}>自動（表面線の積み区間から控長でずらす）</option>
+        <option value="obs" ${o.backMode==="obs"?"selected":""}>観測（高さごとに厚みを入力）</option>
         <option value="manual" ${o.backMode==="manual"?"selected":""}>手入力（実測した背面の点）</option></select></div>
       <div class="field"><label for="bkHik">控長(m)</label><input id="bkHik" inputmode="decimal" value="${esc(o.hikae)}" placeholder="${esc(S.settings.hikae)}">
         <label for="bkUra">裏込め厚(m)</label><input id="bkUra" inputmode="decimal" value="${esc(o.ura)}" placeholder="${esc(S.settings.ura)}"></div>
       <p class="hint" style="margin:.2rem 0 0">自動：表面線で記号を「ブロック積・間知ブロック・石積・コンクリート」にした区間を、控長（破線）と控長＋裏込め厚（点線）だけ地山側へずらして描きます。空欄の項目は「設定・保存」の値を使います。</p>` +
-      (o.backMode === "manual" ? how : "");
+      (o.backMode === "manual" ? how : "") +
+      (o.backMode === "obs" ? `<p class="hint" style="margin:.3rem 0 0"><b>観測</b>：表面線の点（基準NO、例：ブロック天端）から「高さ」（下は－）の位置で、ブロック面から背面までを<b>水平に</b>測った「厚み」を入れます。高さを変えて何か所でも入れられ、その点を結んで厚み線を作ります（表面と平行でなくてよい）。上下の端は一番近い観測の厚みで延ばします。裏込め厚の点線は、厚み線から水平にずらして描きます。</p>` : "");
     $("bkMode").addEventListener("change", e => { o.backMode = e.target.value; touch(p.id); save(); renderInput(); });
     [["bkHik","hikae"],["bkUra","ura"]].forEach(([id, k]) => $(id).addEventListener("input", e => {
       const v = num(e.target.value); e.target.classList.toggle("bad", Number.isNaN(v) || (v != null && v < 0));
@@ -1300,22 +1335,24 @@ document.querySelectorAll("#layerBar [data-layer]").forEach(b => b.addEventListe
   LAYER = b.dataset.layer; focus = null; renderInput(); }));
 function buildSubRows(side, p){
   const o = layersOf(p.id), T = $("t"+side);
-  if (LAYER === "back" && o.backMode !== "manual") {
+  const OBS = LAYER === "back" && o.backMode === "obs";
+  if (LAYER === "back" && o.backMode === "auto") {
     T.innerHTML = `<tr><td class="autonote">自動で作成しています。点で入力するときは、上の「厚み線の作り方」を「手入力」にしてください。</td></tr>`; return; }
-  const rows = o[LAYER][side], narrow = window.innerWidth < 640;
+  const rows = OBS ? o.obs[side] : o[LAYER][side], narrow = window.innerWidth < 640;
+  const LD = OBS ? "厚み（水平）" : "水平", LH = OBS ? "高さ（基準から）" : "高さ";
   const A = analyze(p), nos = [1, ...A.sides[side].verts.map(v => v.no)];
   const lab = LAYER_NAMES[LAYER];
   const numCell = (f, i, r, l) => `<div class="num"><input data-sf="${f}" data-i="${i}" value="${esc(r[f])}" inputmode="decimal" aria-label="${side}${lab}NO.${i+1} ${l}"><button type="button" data-sflip="${f}" data-i="${i}" aria-label="符号切替">±</button></div>`;
-  const baseCell = (i, r) => { const cur = norm(r.b); const opts = [`<option value="">前点から</option>`, ...nos.map(n => `<option value="${n}" ${cur === String(n) ? "selected" : ""}>NO.${n}${n === 1 ? "（測点）" : ""}</option>`)];
+  const baseCell = (i, r) => { const cur = norm(r.b); const opts = [`<option value="">${OBS ? "選ぶ" : "前点から"}</option>`, ...nos.map(n => `<option value="${n}" ${cur === String(n) ? "selected" : ""}>NO.${n}${n === 1 ? "（測点）" : ""}</option>`)];
     if (cur !== "" && !nos.includes(Number(cur))) opts.push(`<option value="${esc(cur)}" selected>NO.${esc(cur)}（なし）</option>`);
     return `<select class="base" data-sf="b" data-i="${i}" aria-label="${side}${lab}NO.${i+1} 基準">${opts.join("")}</select>`; };
   const codeCell = (i, r) => `<input class="code" data-sf="code" data-i="${i}" value="${esc(r.code)}" placeholder="メモ" aria-label="${side}${lab}NO.${i+1} メモ">`;
-  let h = narrow ? `<tr><th>NO</th><th>基準</th><th>水平</th><th>高さ</th></tr>` : `<tr><th>NO</th><th>基準</th><th>水平</th><th>高さ</th><th>メモ</th></tr>`;
+  let h = narrow ? `<tr><th>NO</th><th>基準</th><th>${LD}</th><th>${LH}</th></tr>` : `<tr><th>NO</th><th>基準</th><th>${LD}</th><th>${LH}</th><th>メモ</th></tr>`;
   rows.forEach((r, i) => {
     const no = i + 1;
-    if (narrow) h += `<tr class="main" data-sno="${no}"><td class="no" rowspan="2">${no}</td><td>${baseCell(i, r)}</td><td>${numCell("d", i, r, "水平")}</td><td>${numCell("h", i, r, "高さ")}</td></tr>
+    if (narrow) h += `<tr class="main" data-sno="${no}"><td class="no" rowspan="2">${no}</td><td>${baseCell(i, r)}</td><td>${numCell("d", i, r, LD)}</td><td>${numCell("h", i, r, LH)}</td></tr>
       <tr class="sub" data-sno2="${no}"><td colspan="3">${codeCell(i, r)}<div class="cum pos" data-spos="${i}"></div></td></tr>`;
-    else h += `<tr data-sno="${no}"><td class="no">${no}</td><td>${baseCell(i, r)}</td><td>${numCell("d", i, r, "水平")}</td><td>${numCell("h", i, r, "高さ")}</td><td>${codeCell(i, r)}<div class="cum pos" data-spos="${i}"></div></td></tr>`;
+    else h += `<tr data-sno="${no}"><td class="no">${no}</td><td>${baseCell(i, r)}</td><td>${numCell("d", i, r, LD)}</td><td>${numCell("h", i, r, LH)}</td><td>${codeCell(i, r)}<div class="cum pos" data-spos="${i}"></div></td></tr>`;
   });
   T.innerHTML = h;
   const set = () => { touch(p.id); save(); refresh(); };
@@ -1333,7 +1370,8 @@ function buildSubRows(side, p){
 function refreshSub(p, LG){
   for (const side of ["L","R"]) {
     const T = $("t"+side), g = LG.sides[side];
-    const pts = LAYER === "back" ? g.manual : g.remain, bad = LAYER === "back" ? g.manBad : g.remBad;
+    const ob = LAYER === "back" && LG.mode === "obs";
+    const pts = ob ? g.obs : (LAYER === "back" ? g.manual : g.remain), bad = ob ? g.obsBad : (LAYER === "back" ? g.manBad : g.remBad);
     T.querySelectorAll("[data-spos]").forEach(el => {
       const i = Number(el.dataset.spos), q = pts.find(t => t.no === i+1);
       const base = num(p.h);
@@ -1350,7 +1388,7 @@ function refresh(){
   const A = analyze(p), dirs = directions();
   const r = drawSVG(p, A, dirs, focus); LASTDRAW = r;
   setSide(focus && focus.side ? focus.side : SIDE);
-  const cnt = sd => LAYER === "surface" ? A.sides[sd].count : (LAYER === "back" ? r.LG.sides[sd].manual.length : r.LG.sides[sd].remain.length);
+  const cnt = sd => LAYER === "surface" ? A.sides[sd].count : (LAYER === "back" ? (r.LG.mode === "obs" ? r.LG.sides[sd].obs.length : r.LG.sides[sd].manual.length) : r.LG.sides[sd].remain.length);
   $("cntL").textContent = cnt("L") + "点"; $("cntR").textContent = cnt("R") + "点";
   const mon = $("mon");
   mon.setAttribute("viewBox", `0 0 ${r.W} ${r.H}`);
@@ -2035,9 +2073,10 @@ $("expCsv").addEventListener("click", () => {
       }); }
     if (layerHas(S.layers[p.id])) {          // 厚み線（手入力）・残存地盤線：累加＝測点からの距離・高さ
       const o = layersOf(p.id), G = layerGeom(p, analyze(p));
-      for (const [k, nm] of [["back","厚み線"],["remain","残存地盤線"]]) {
+      for (const [k, nm] of [["back","厚み線"],["obs","厚みの観測"],["remain","残存地盤線"]]) {
         if (k === "back" && o.backMode !== "manual") continue;
-        for (const side of ["L","R"]) { const pts = k === "back" ? G.sides[side].manual : G.sides[side].remain;
+        if (k === "obs" && o.backMode !== "obs") continue;
+        for (const side of ["L","R"]) { const pts = k === "back" ? G.sides[side].manual : (k === "obs" ? G.sides[side].obs : G.sides[side].remain);
           o[k][side].forEach((r, i) => { if (!subFilled(r)) return; const q = pts.find(t => t.no === i+1);
             rows.push([p.id, p.route||"", side==="L"?"左":"右", i+1, norm(r.d), q?f2(Math.abs(q.x)):"", norm(r.h), q?sgn(q.h):"", "", r.code||"", "", nm, norm(r.b), refOf(p)]); }); }
       }
