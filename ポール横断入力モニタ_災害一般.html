@@ -74,7 +74,7 @@ table.rows tr.main td{border-bottom:0}
 @media (min-width:980px){.monitor svg{max-height:70vh}}
 .legend{display:flex;flex-wrap:wrap;gap:.3rem .9rem;font-size:.78rem;color:var(--sub);padding:.3rem .6rem;border-top:1px solid var(--line)}
 .sides{display:grid;gap:.75rem}
-@media (min-width:640px) and (max-width:979px){.sides{grid-template-columns:1fr 1fr}}
+/* 左右は全機種で切り替えボタンで1つずつ表示（横並び・縦積みにしない） */
 .side{background:var(--surface);border:1px solid var(--line)}
 .side h2{margin:0;font-size:1rem;padding:.4rem .6rem;display:flex;justify-content:space-between;align-items:baseline}
 .side.L h2{background:var(--Lbg);color:var(--L)} .side.R h2{background:var(--Rbg);color:var(--R)}
@@ -185,9 +185,9 @@ td.slotname{font-weight:700}
 .layeropt .area{font-weight:700;color:var(--void)}
 #dxPanel input[type=checkbox]{width:auto}
 #dxPanel select{padding:.3rem;border:1px solid var(--line);border-radius:5px;background:var(--bg)}
-.sidetabs{display:none}
-@media (max-width:639px){
-  .sidetabs{display:flex;gap:.4rem;margin:.1rem 0 .6rem}
+.sidetabs{display:flex;gap:.4rem;margin:.1rem 0 .6rem;align-items:stretch}
+.sidetabs .lbl{align-self:center;font-size:.85rem;color:var(--sub);white-space:nowrap}
+@media (min-width:0px){
   .sidetabs button{flex:1;border:2px solid var(--line);background:var(--surface);border-radius:8px;padding:.55rem .4rem;font-size:1.05rem;font-weight:700;cursor:pointer}
   .sidetabs button[data-side="L"]{color:var(--L)} .sidetabs button[data-side="R"]{color:var(--R)}
   .sidetabs button[data-side="L"][aria-pressed="true"]{background:var(--L);border-color:var(--L);color:#fff}
@@ -252,6 +252,7 @@ td select.base{min-width:5.2rem}
       </div>
       <div class="layeropt" id="layerOpt" hidden></div>
       <div class="sidetabs" id="sideTabs" role="group" aria-label="入力する側">
+        <span class="lbl">入力する側</span>
         <button type="button" data-side="L" aria-pressed="true">◀ 左（L）<small id="cntL"></small></button>
         <button type="button" data-side="R" aria-pressed="false">右（R） ▶<small id="cntR"></small></button>
       </div>
@@ -1291,7 +1292,7 @@ function renderLayerBar(p){
 }
 document.querySelectorAll("#sideTabs [data-side]").forEach(b => b.addEventListener("click", () => { setSide(b.dataset.side); focus = null; refresh(); }));
 $("mon").addEventListener("click", ev => {                 // 図の左半分／右半分をタップで切り替え
-  if (window.innerWidth >= 640 || !LASTDRAW) return;
+  if (!LASTDRAW) return;
   const r = $("mon").getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * LASTDRAW.W;
   const sd = x < LASTDRAW.x0 ? "L" : "R"; if (sd !== SIDE) { setSide(sd); focus = null; refresh(); toast(sd === "L" ? "左（L）の表に切り替えました" : "右（R）の表に切り替えました"); }
 });
